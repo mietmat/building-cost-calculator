@@ -69,6 +69,12 @@ export function MassingPanel({ massing, applied, notes, onChange, onBackToBrief 
             options={[{ value: "S", label: "Południe" }, { value: "E", label: "Wschód" }, { value: "W", label: "Zachód" }, { value: "N", label: "Północ" }]} />
           <SelectField label="Garaż" value={m.garage ?? 0} onChange={(x) => set({ garage: x })}
             options={[{ value: 0 as const, label: "Bez garażu" }, { value: 1 as const, label: "1 stanowisko" }, { value: 2 as const, label: "2 stanowiska" }]} />
+          <SelectField label="Taras" value={!m.terrace ? "brak" : m.terrace.covered ? "zadaszony" : "otwarty"}
+            onChange={(x) => set({ terrace: x === "brak" ? undefined : { depth: m.terrace?.depth ?? 3.5, covered: x === "zadaszony" } })}
+            options={[{ value: "brak", label: "Bez tarasu" }, { value: "otwarty", label: "Otwarty" }, { value: "zadaszony", label: "Zadaszony" }]} />
+          <SelectField label="Kominek" value={m.fireplace ? "tak" : "nie"} onChange={(x) => set({ fireplace: x === "tak" })}
+            options={[{ value: "nie", label: "Bez kominka" }, { value: "tak", label: "Kominek w salonie" }]} />
+          {m.terrace && <NumField label="Głębokość tarasu" unit="m" step={0.5} value={m.terrace.depth} onChange={(x) => set({ terrace: { ...m.terrace!, depth: Math.max(1.5, Math.min(8, x)) } })} />}
           <SelectField label="Okna od ogrodu" value={m.bigWindows ? "duze" : "zwykle"} onChange={(x) => set({ bigWindows: x === "duze" })}
             options={[{ value: "zwykle", label: "Zwykłe (min. 1/8 podłogi)" }, { value: "duze", label: "Duże przeszklenia od podłogi" }]} />
           {m.storeyMode !== "parterowy" && (
@@ -181,6 +187,7 @@ function Metrics({ layout }: { layout: Layout }) {
     ["Kubatura ogrzewana", `${fmt(x.volume)} m³`],
     ["Wysokość do kalenicy", `${fmt(x.ridgeHeight, 2)} m`],
     ...(x.garageArea > 0 ? [["Garaż (nieogrzewany)", `${fmt(x.garageArea, 1)} m²`] as [string, string]] : []),
+    ...(x.terraceArea > 0 ? [[layout.terrace?.covered ? "Taras zadaszony" : "Taras", `${fmt(x.terraceArea, 1)} m²`] as [string, string]] : []),
     ["Współczynnik kształtu A/V", `${fmt(x.compactness, 2)} 1/m`],
   ];
   return (

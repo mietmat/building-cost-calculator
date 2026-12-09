@@ -164,11 +164,14 @@ function BriefEditor({ brief, onBrief, site, onSite }: { brief: Brief; onBrief: 
             options={[{ value: "dowolny", label: "Decyduje architekt" }, { value: "prostokat", label: "Prostokąt" }, { value: "L", label: "Litera L" }, { value: "T", label: "Litera T" }, { value: "U", label: "Litera U" }]} />
           <SelectField label="Garaż" value={pr.garage} onChange={(v) => upd((b) => { b.preferences.garage = v; })}
             options={[{ value: 0, label: "Bez garażu" }, { value: 1, label: "1 stanowisko" }, { value: 2, label: "2 stanowiska" }]} />
+          <SelectField label="Taras" value={pr.terrace ?? "otwarty"} onChange={(v) => upd((b) => { b.preferences.terrace = v; })}
+            options={[{ value: "otwarty" as const, label: "Otwarty" }, { value: "zadaszony" as const, label: "Zadaszony" }, { value: "brak" as const, label: "Bez tarasu" }]} />
           <SelectField label="Schody" value={pr.stairs} onChange={(v) => upd((b) => { b.preferences.stairs = v; })}
             options={[{ value: "zwykle", label: "Zwykłe" }, { value: "reprezentacyjne", label: "Reprezentacyjne (szersze)" }]} />
           <SelectField label="Budżet" value={pr.budget} onChange={(v) => upd((b) => { b.preferences.budget = v; })}
             options={[{ value: "ekonomiczny", label: "Ekonomiczny" }, { value: "sredni", label: "Średni" }, { value: "wysoki", label: "Wysoki" }]} />
           <Check label="Duże przeszklenia na widok" value={pr.bigWindows} onChange={(v) => upd((b) => { b.preferences.bigWindows = v; })} />
+          <Check label="Kominek w salonie" value={!!pr.fireplace} onChange={(v) => upd((b) => { b.preferences.fireplace = v; })} />
           <Check label="Kuchnia otwarta" value={pr.openKitchen} onChange={(v) => upd((b) => { b.preferences.openKitchen = v; })} />
           <Check label="Wysokie wnętrza (3,3 m)" value={pr.highCeilings} onChange={(v) => upd((b) => { b.preferences.highCeilings = v; })} />
         </Section>

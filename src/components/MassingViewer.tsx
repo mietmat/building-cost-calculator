@@ -4,7 +4,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { Placement, Site, buildingRotation, footprintOnSite, heightAt, rotY } from "@/lib/site";
-import { Layout, OVERHANG, PARTITION, RoomKind, Side, WALL, Wing, exteriorSides, garageRect, wallTop } from "@/lib/massing";
+import { Layout, OVERHANG, PARTITION, RoomKind, Side, WALL, Wing, exteriorSides, garageRect, gardenSide, wallTop } from "@/lib/massing";
+import { Item, ItemKind, planInterior } from "@/lib/interior";
 
 /** "bryla" – widok z zewnątrz; liczba – przekrój poziomy danej kondygnacji. */
 export type ViewMode = "bryla" | number;
@@ -165,7 +166,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     wall: new THREE.MeshLambertMaterial({ color: "#f3efe6" }),
     wallCut: new THREE.MeshLambertMaterial({ color: "#5d6460" }),
     plinth: new THREE.MeshLambertMaterial({ color: "#7d827c" }),
-    roof: new THREE.MeshLambertMaterial({ color: "#4f555b", side: THREE.DoubleSide }),
+    roof: new THREE.MeshLambertMaterial({ map: tileTex(), color: "#ffffff", side: THREE.DoubleSide }),
     flatRoof: new THREE.MeshLambertMaterial({ color: "#8f9590" }),
     glass: new THREE.MeshLambertMaterial({ color: "#3b5568", transparent: true, opacity: 0.85 }),
     frame: new THREE.MeshLambertMaterial({ color: "#3a3d40" }),
@@ -173,6 +174,13 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     gate: new THREE.MeshLambertMaterial({ color: "#9aa0a6" }),
     partition: new THREE.MeshLambertMaterial({ color: "#8b918b" }),
     slab: new THREE.MeshLambertMaterial({ color: "#c9ccc4" }),
+    wood: new THREE.MeshLambertMaterial({ map: woodTex(), color: "#ffffff" }),
+    soffit: new THREE.MeshLambertMaterial({ color: "#d8c29d", side: THREE.DoubleSide }),
+    trim: new THREE.MeshLambertMaterial({ color: "#3b3f44" }),
+    post: new THREE.MeshLambertMaterial({ color: "#2f3236" }),
+    furniture: Object.fromEntries(Object.entries(FURN_COLORS).map(([k, c]) => [k, new THREE.MeshLambertMaterial({ color: c })])) as unknown as Record<ItemKind, THREE.Material>,
+    doorLeaf: new THREE.MeshLambertMaterial({ color: "#a0784f" }),
+    arc: new THREE.LineBasicMaterial({ color: "#6b726d" }),
     kinds: Object.fromEntries(Object.entries(KIND_COLORS).map(([k, c]) => [k, new THREE.MeshLambertMaterial({ color: c })])) as unknown as Record<RoomKind, THREE.Material>,
   };
 
@@ -184,6 +192,18 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     mesh.castShadow = shadow;
     mesh.receiveShadow = true;
     group.add(mesh);
+  };
+
+  const furniture = (it: Item, y0: number, h: number) => {
+    const m0 = mat.furniture[it.kind];
+    if (it.kind === "bed") {
+      box(it.x0, y0, it.z0, it.x1, y0 + h * 0.7, it.z1, mat.furniture.storage, false);
+      box(it.x0 + 0.04, y0 + h * 0.7, it.z0 + 0.04, it.x1 - 0.04, y0 + h, it.z1 - 0.04, m0, false);
+    } else if (it.kind === "table" || it.kind === "desk") {
+      box(it.x0, y0 + h - 0.05, it.z0, it.x1, y0 + h, it.z1, m0, false);
+      const l = 0.05;
+      for (const [x, z] of [[it.x0 + l, it.z0 + l], [it.x1 - l, it.z0 + l], [it.x0 + l, it.z1 - l], [it.x1 - l, it.z1 - l]]) box(x - 0.03, y0, z - 0.03, x + 0.03, y0 + h - 0.05, z + 0.03, m0, false);
+    } else box(it.x0, y0, it.z0, it.x1, y0 + h, it.z1, m0, false);
   };
 
   const label = (html: string, x: number, y: number, z: number, cls: string) => {
@@ -274,6 +294,62 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     piece(cur, to, y0, y1, material);
   }
 
+  function entranceCanopy() {
+    const d = openings.find((o) => o.door && !o.gate && o.floor === 0);
+    if (!d) return;
+    const dep = 1.4, y = 2.55;
+    const [a, b] = [d.a - 0.7, d.b + 0.7];
+    const out = d.side === "N" || d.side === "W" ? -1 : 1;
+    const [c0, c1] = [Math.min(d.line, d.line + out * dep), Math.max(d.line, d.line + out * dep)];
+    if (d.side === "N" || d.side === "S") {
+      box(a, y, c0, b, y + 0.2, c1, mat.flatRoof);
+      box(a + 0.02, y - 0.03, c0, b - 0.02, y, c1 - 0.02, mat.soffit, false);
+    } else {
+      box(c0, y, a, c1, y + 0.2, b, mat.flatRoof);
+      box(c0, y - 0.03, a + 0.02, c1 - 0.02, y, b - 0.02, mat.soffit, false);
+    }
+  }
+
+  // taras: deska, schodek, meble ogrodowe; zadaszony – słupy i dach
+  const T = layout.terrace;
+  if (T) {
+    const horiz = T.side === "N" || T.side === "S";
+    const deckMat = new THREE.MeshLambertMaterial({ map: deckTex(horiz ? [(T.x1 - T.x0) / 1, (T.z1 - T.z0) / 1] : [(T.z1 - T.z0) / 1, (T.x1 - T.x0) / 1], !horiz), color: "#ffffff" });
+    // deska 10 cm nad terenem (teren w scenie leży tuż pod poziomem 0)
+    const DY = 0.1;
+    box(T.x0, -0.05, T.z0, T.x1, DY, T.z1, deckMat);
+    const out = T.side === "S" || T.side === "E" ? 1 : -1;
+    const edge = horiz ? (out > 0 ? T.z1 : T.z0) : out > 0 ? T.x1 : T.x0;
+    if (horiz) box(T.x0 + 0.3, -0.05, Math.min(edge, edge + out * 0.35), T.x1 - 0.3, 0.04, Math.max(edge, edge + out * 0.35), mat.plinth);
+    else box(Math.min(edge, edge + out * 0.35), -0.05, T.z0 + 0.3, Math.max(edge, edge + out * 0.35), 0.04, T.z1 - 0.3, mat.plinth);
+    // meble ogrodowe: stół z krzesłami bliżej domu, leżaki na końcu
+    const len = horiz ? T.x1 - T.x0 : T.z1 - T.z0;
+    const dep = horiz ? T.z1 - T.z0 : T.x1 - T.x0;
+    const L0 = horiz ? T.x0 : T.z0;
+    const wallC = horiz ? (out > 0 ? T.z0 : T.z1) : out > 0 ? T.x0 : T.x1;
+    const at = (l0: number, l1: number, c0: number, c1: number, y0: number, y1: number, mt: THREE.Material) => {
+      const [ca, cb] = [wallC + out * c0, wallC + out * c1];
+      if (horiz) box(L0 + l0, y0, Math.min(ca, cb), L0 + l1, y1, Math.max(ca, cb), mt);
+      else box(Math.min(ca, cb), y0, L0 + l0, Math.max(ca, cb), y1, L0 + l1, mt);
+    };
+    if (dep >= 2.6) {
+      const tc = Math.min(len * 0.35, len - 1.5), td = Math.min(dep / 2, 2.2);
+      at(tc - 0.9, tc + 0.9, td - 0.45, td + 0.45, DY + 0.68, DY + 0.74, mat.furniture.table);
+      for (const dx of [-0.55, 0.55]) for (const side of [-1, 1]) at(tc + dx - 0.22, tc + dx + 0.22, td + side * 0.85 - 0.22, td + side * 0.85 + 0.22, DY, DY + 0.45, mat.furniture.chair);
+      if (len > 6) for (const k of [0, 1]) at(len - 1.0 - k * 1.0 - 0.35, len - 1.0 - k * 1.0 + 0.35, dep - 2.2, dep - 0.3, DY, DY + 0.3, mat.furniture.sofa);
+    }
+    if (T.covered && !plan) {
+      const roofY = m.storeyMode === "parterowy" ? Math.min(top - 0.35, 2.9) : m.storeyHeight - 0.2;
+      const n = Math.max(2, Math.ceil(len / 4) + 1);
+      for (let i = 0; i < n; i++) {
+        const l = Math.min(len - 0.1, Math.max(0.1, (len * i) / (n - 1)));
+        at(l - 0.08, l + 0.08, dep - 0.25, dep - 0.09, DY, roofY, mat.post);
+      }
+      at(-0.1, len + 0.1, 0, dep + 0.1, roofY, roofY + 0.24, mat.flatRoof);
+      at(0, len, 0, dep, roofY - 0.03, roofY, mat.soffit);
+    }
+  }
+
   // cokół
   for (const w of ws) box(w.x0 - 0.02, -0.25, w.z0 - 0.02, w.x1 + 0.02, -0.005, w.z1 + 0.02, mat.plinth, false);
 
@@ -283,6 +359,12 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
       for (const w of ws) box(w.x0 - 0.03, f.y - 0.06, w.z0 - 0.03, w.x1 + 0.03, f.y + 0.02, w.z1 + 0.03, mat.slab, false);
     }
     buildRoof(layout, group, mat, top);
+    if (m.storeyMode === "poddasze" && m.roofType !== "plaski" && m.roofType !== "jednospadowy") atticOpenings(layout, group, mat, top);
+    if (m.fireplace) {
+      const kom = planInterior(layout.floors[0], m).items.find((it) => it.name === "Kominek");
+      if (kom) chimney(layout, group, mat, top, (kom.x0 + kom.x1) / 2, (kom.z0 + kom.z1) / 2);
+    }
+    entranceCanopy();
     const tw = layout.metrics.totalWidth;
     label(`${fmtM(tw)} m`, tw / 2, 0.1, m.depth + 1.6, "massing-dim");
     label(`${fmtM(m.depth)} m`, tw + 1.6, 0.1, m.depth / 2, "massing-dim");
@@ -291,26 +373,44 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     if (fl) {
       // posadzka kondygnacji poniżej przekroju i strop nad niższą kondygnacją
       for (const w of ws) box(w.x0, fl.y - 0.3, w.z0, w.x1, fl.y, w.z1, mat.slab, false);
+      const inter = planInterior(fl, m);
       for (const r of fl.rooms) {
         const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(r.x1 - r.x0, r.z1 - r.z0), mat.kinds[r.kind]);
         floorMesh.rotation.x = -Math.PI / 2;
         floorMesh.position.set((r.x0 + r.x1) / 2, fl.y + 0.02, (r.z0 + r.z1) / 2);
         floorMesh.receiveShadow = true;
         group.add(floorMesh);
-        // ścianki działowe (bez krawędzi przy ścianach zewnętrznych)
-        const edges: [Side, number, number, number, number][] = [
-          ["N", r.x0, r.z0, r.x1, r.z0], ["S", r.x0, r.z1, r.x1, r.z1], ["W", r.x0, r.z0, r.x0, r.z1], ["E", r.x1, r.z0, r.x1, r.z1],
-        ];
-        for (const [s, ax, az, bx, bz] of edges) {
-          if (r.exterior.includes(s)) continue;
-          const h = PARTITION / 2;
-          if (s === "N" || s === "S") box(ax, fl.y, az - h, bx, fl.y + PLAN_CUT * 0.9, az + h, mat.partition);
-          else box(ax - h, fl.y, az, ax + h, fl.y + PLAN_CUT * 0.9, bz, mat.partition);
+        if (r.unheated) {
+          // garaż: ściana od strony domu
+          const hh = PARTITION / 2;
+          box(r.x0 - hh, fl.y, r.z0, r.x0 + hh, fl.y + PLAN_CUT * 0.9, r.z1, mat.partition);
         }
         const area = fl.attic && r.counted !== r.area ? `${fmtM(r.counted)} m² <span>(${fmtM(r.area)})</span>` : `${fmtM(r.area)} m²`;
         const small = (r.x1 - r.x0) * (r.z1 - r.z0) < 8 || Math.min(r.x1 - r.x0, r.z1 - r.z0) < 1.9;
         label(small ? `<b>${shortName(r.name)}</b>` : `<b>${r.name}</b><br/>${area}`, (r.x0 + r.x1) / 2, fl.y + PLAN_CUT + 0.1, (r.z0 + r.z1) / 2, "massing-label");
       }
+      // ścianki działowe (bez ścian w otwartej strefie dziennej), drzwi z łukiem otwierania, meble
+      const pt = fl.y + PLAN_CUT * 0.9, hh = PARTITION / 2;
+      for (const q of inter.partitions) {
+        if (q.axis === "x") box(q.a, fl.y, q.line - hh, q.b, pt, q.line + hh, mat.partition);
+        else box(q.line - hh, fl.y, q.a, q.line + hh, pt, q.b, mat.partition);
+      }
+      for (const d of inter.doors) {
+        const w = d.b - d.a;
+        const hinge = d.hinge === "a" ? d.a : d.b;
+        const along = d.hinge === "a" ? 1 : -1;
+        const tip = d.line + d.into * w;
+        if (d.axis === "x") box(hinge - 0.02, fl.y, Math.min(d.line, tip), hinge + 0.02, fl.y + 1.0, Math.max(d.line, tip), mat.doorLeaf, false);
+        else box(Math.min(d.line, tip), fl.y, hinge - 0.02, Math.max(d.line, tip), fl.y + 1.0, hinge + 0.02, mat.doorLeaf, false);
+        const pts: THREE.Vector3[] = [];
+        for (let k = 0; k <= 16; k++) {
+          const ang = (k / 16) * (Math.PI / 2);
+          const u = hinge + along * w * Math.cos(ang), v = d.line + d.into * w * Math.sin(ang);
+          pts.push(d.axis === "x" ? new THREE.Vector3(u, fl.y + 0.04, v) : new THREE.Vector3(v, fl.y + 0.04, u));
+        }
+        group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat.arc));
+      }
+      for (const it of inter.items) furniture(it, fl.y, Math.min(it.h, PLAN_CUT * 0.85));
     }
   }
 
@@ -472,6 +572,149 @@ function siteGroup(site: Site, pl: Placement, hb: number): THREE.Group {
   return g;
 }
 
+const FURN_COLORS: Record<ItemKind, string> = {
+  bed: "#f1ede4", storage: "#c8a57c", sofa: "#7f868c", table: "#b4865a", chair: "#6e5644",
+  kitchen: "#f4f3ef", bath: "#ffffff", tech: "#b7bcc0", desk: "#b4865a", other: "#9aa29b",
+};
+
+function canvasTex(draw: (g: CanvasRenderingContext2D, s: number) => void, size = 256): THREE.CanvasTexture {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = size;
+  draw(cv.getContext("2d")!, size);
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Dachówka: 1 jednostka tekstury = 1 m; 3 rzędy, przesunięte co drugi. */
+function tileTex() {
+  return canvasTex((g, s) => {
+    g.fillStyle = "#4d535a";
+    g.fillRect(0, 0, s, s);
+    const rows = 3, cols = 4, rh = s / rows, cw = s / cols;
+    for (let i = 0; i < rows; i++) {
+      const y = i * rh;
+      const grad = g.createLinearGradient(0, y, 0, y + rh);
+      grad.addColorStop(0, "#565d64");
+      grad.addColorStop(0.85, "#474d53");
+      grad.addColorStop(1, "#33373c");
+      g.fillStyle = grad;
+      g.fillRect(0, y, s, rh);
+      g.fillStyle = "#3a3f44";
+      for (let k = -1; k <= cols; k++) g.fillRect(k * cw + (i % 2) * (cw / 2), y, 2, rh);
+    }
+  });
+}
+
+/** Deska elewacyjna (pionowa), 1 jednostka = 1 m. */
+function woodTex() {
+  return canvasTex((g, s) => {
+    g.fillStyle = "#a87a4f";
+    g.fillRect(0, 0, s, s);
+    const n = 8;
+    for (let i = 0; i < n; i++) {
+      g.fillStyle = i % 3 === 0 ? "#9d7048" : i % 3 === 1 ? "#ad8157" : "#a4774d";
+      g.fillRect((i * s) / n + 2, 0, s / n - 2, s);
+      g.fillStyle = "#6f4c2f";
+      g.fillRect((i * s) / n, 0, 2, s);
+    }
+  });
+}
+
+/** Deska tarasowa wzdłuż dłuższego boku. */
+function deckTex(repeat: [number, number], rotate: boolean) {
+  const t = canvasTex((g, s) => {
+    g.fillStyle = "#9c7651";
+    g.fillRect(0, 0, s, s);
+    const n = 7;
+    for (let i = 0; i < n; i++) {
+      g.fillStyle = i % 2 ? "#a77f58" : "#94704c";
+      g.fillRect(0, (i * s) / n + 2, s, s / n - 3);
+    }
+  });
+  t.repeat.set(rotate ? repeat[1] : repeat[0], rotate ? repeat[0] : repeat[1]);
+  if (rotate) t.rotation = Math.PI / 2;
+  return t;
+}
+
+type DetailMats = Mats & { trim: THREE.Material; glass: THREE.Material; flatRoof: THREE.Material };
+
+/** Lukarny nad pokojami od ogrodu i okna dachowe od wejścia – poddasze dostaje światło i widok. */
+function atticOpenings(layout: Layout, group: THREE.Group, mat: DetailMats, top: number) {
+  const m = layout.massing;
+  const attic = layout.floors.find((f) => f.attic);
+  if (!attic) return;
+  const t = Math.tan((m.roofPitch * Math.PI) / 180);
+  const pitch = (m.roofPitch * Math.PI) / 180;
+  for (const r of attic.rooms) {
+    if (!r.habitable && !r.name.startsWith("Łazienka")) continue;
+    const w = layout.wings.find((q) => r.x0 >= q.x0 - 0.01 && r.x1 <= q.x1 + 0.01 && r.z0 >= q.z0 - 0.01 && r.z1 <= q.z1 + 0.01);
+    if (!w) continue;
+    const g = gardenSide(w);
+    const horiz = w.axis === "x";
+    const [l0, l1] = horiz ? [r.x0, r.x1] : [r.z0, r.z1];
+    const lc = (l0 + l1) / 2;
+    const P = (l: number, y: number, c: number) => (horiz ? new THREE.Vector3(l, y, c) : new THREE.Vector3(c, y, l));
+    const addBox = (la: number, lb: number, ya: number, yb: number, ca: number, cb: number, mt: THREE.Material) => {
+      const a = P(Math.min(la, lb), Math.min(ya, yb), Math.min(ca, cb)), b = P(Math.max(la, lb), Math.max(ya, yb), Math.max(ca, cb));
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(b.x - a.x), Math.abs(b.y - a.y), Math.abs(b.z - a.z)), mt);
+      mesh.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+      mesh.castShadow = true;
+      group.add(mesh);
+    };
+    if (r.exterior.includes(g) && r.habitable) {
+      // lukarna w licu ściany od ogrodu
+      const wd = Math.min(2.4, l1 - l0 - 0.8);
+      if (wd < 1.2) continue;
+      const hd = 1.7;
+      const out = g === "S" || g === "E" ? 1 : -1;
+      const cf = g === "S" ? w.z1 : g === "N" ? w.z0 : g === "E" ? w.x1 : w.x0;
+      const depth = hd / t + 0.4;
+      addBox(lc - wd / 2, lc + wd / 2, top - 0.05, top + hd, cf - out * depth, cf, mat.wall);
+      addBox(lc - wd / 2 + 0.25, lc + wd / 2 - 0.25, top + 0.2, top + hd - 0.2, cf - out * 0.1, cf + out * 0.02, mat.glass);
+      const ov = 0.25;
+      const poly: [number, number][] = [[lc - wd / 2 - ov, top + hd - ov * t], [lc + wd / 2 + ov, top + hd - ov * t], [lc, top + hd + (wd / 2) * t]];
+      prism(group, poly, Math.min(cf + out * 0.35, cf - out * depth), Math.max(cf + out * 0.35, cf - out * depth), horiz ? "z" : "x", mat.roof);
+    } else if (r.habitable || r.name.startsWith("Łazienka")) {
+      // okno dachowe na połaci od wejścia
+      const side = (["N", "S", "W", "E"] as Side[]).find((s) => s !== g && r.exterior.includes(s) && (horiz ? s === "N" || s === "S" : s === "W" || s === "E"));
+      if (!side) continue;
+      const cf = side === "S" ? w.z1 : side === "N" ? w.z0 : side === "E" ? w.x1 : w.x0;
+      const inward = side === "S" || side === "E" ? -1 : 1;
+      const dIn = 1.5;
+      const y = top + 0.14 + dIn * t + 0.06;
+      const win = new THREE.Mesh(new THREE.BoxGeometry(horiz ? 0.8 : 1.2, 0.06, horiz ? 1.2 : 0.8), mat.glass);
+      win.position.copy(P(lc, y, cf + inward * (dIn + 0.6 * Math.cos(pitch))));
+      if (horiz) win.rotation.x = inward > 0 ? -pitch : pitch;
+      else win.rotation.z = inward > 0 ? pitch : -pitch;
+      group.add(win);
+    }
+  }
+}
+
+/** Komin nad kominkiem, ok. 1 m ponad połać. */
+function chimney(layout: Layout, group: THREE.Group, mat: DetailMats, top: number, x: number, z: number) {
+  const m = layout.massing;
+  const w = layout.wings.find((q) => x >= q.x0 && x <= q.x1 && z >= q.z0 && z <= q.z1);
+  if (!w) return;
+  const t = Math.tan((m.roofPitch * Math.PI) / 180);
+  const [c, c0, c1] = w.axis === "x" ? [z, w.z0, w.z1] : [x, w.x0, w.x1];
+  const D = c1 - c0;
+  const roofY = m.roofType === "plaski" ? top + 0.35
+    : m.roofType === "jednospadowy" ? top + 0.14 + Math.abs(c - (w.primaryDir > 0 ? c0 : c1)) * t
+    : top + 0.14 + Math.max(0, D / 2 - Math.abs(c - (c0 + c1) / 2)) * t;
+  const y1 = roofY + 1.0;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, y1 - top + 0.3, 0.72), mat.trim);
+  body.position.set(x, (top - 0.3 + y1) / 2, z);
+  body.castShadow = true;
+  group.add(body);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.08, 0.9), mat.flatRoof);
+  cap.position.set(x, y1 + 0.04, z);
+  group.add(cap);
+}
+
 function shortName(n: string) {
   return n.length > 12 ? n.split(" ")[0] : n;
 }
@@ -487,7 +730,7 @@ function sideLine(w: Wing, s: Side) {
 // ---------------------------------------------------------------------------
 // Dach
 
-type Mats = { roof: THREE.Material; flatRoof: THREE.Material; wall: THREE.Material };
+type Mats = { roof: THREE.Material; flatRoof: THREE.Material; wall: THREE.Material; wood: THREE.Material; soffit: THREE.Material; trim: THREE.Material };
 
 function buildRoof(layout: Layout, group: THREE.Group, mat: Mats, top: number) {
   const m = layout.massing;
@@ -514,12 +757,28 @@ function buildRoof(layout: Layout, group: THREE.Group, mat: Mats, top: number) {
     const eave = top - OVERHANG * t + RT;
 
     if (m.roofType === "plaski") {
-      const g = new THREE.BoxGeometry(...(ax === "x" ? [l1 - l0 + 0.2, 0.35, D + 0.2] : [D + 0.2, 0.35, l1 - l0 + 0.2]) as [number, number, number]);
+      const g = new THREE.BoxGeometry(...(ax === "x" ? [l1 - l0, 0.3, D] : [D, 0.3, l1 - l0]) as [number, number, number]);
       const mesh = new THREE.Mesh(g, mat.flatRoof);
-      const mid = P((l0 + l1) / 2, top + 0.175, (c0 + c1) / 2);
-      mesh.position.copy(mid);
+      mesh.position.copy(P((l0 + l1) / 2, top + 0.15, (c0 + c1) / 2));
       mesh.castShadow = true;
       group.add(mesh);
+      // attyka z obróbką blacharską na ścianach zewnętrznych
+      const at = 0.6, th = 0.3;
+      const parapet = (la: number, lb: number, ca: number, cb: number) => {
+        const a = P(la, top, ca), b = P(lb, top + at, cb);
+        const pm = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(b.x - a.x), at, Math.abs(b.z - a.z)), mat.wall);
+        pm.position.set((a.x + b.x) / 2, top + at / 2, (a.z + b.z) / 2);
+        pm.castShadow = true;
+        group.add(pm);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(b.x - a.x) + 0.06, 0.05, Math.abs(b.z - a.z) + 0.06), mat.trim);
+        cap.position.set((a.x + b.x) / 2, top + at + 0.025, (a.z + b.z) / 2);
+        group.add(cap);
+      };
+      const sideC: [Side, Side] = ax === "x" ? ["N", "S"] : ["W", "E"];
+      if (ext.includes(sideC[0])) parapet(l0, l1, c0, c0 + th);
+      if (ext.includes(sideC[1])) parapet(l0, l1, c1 - th, c1);
+      if (ext.includes(endSides[0])) parapet(l0, l0 + th, c0, c1);
+      if (ext.includes(endSides[1])) parapet(l1 - th, l1, c0, c1);
       return;
     }
 
@@ -537,7 +796,7 @@ function buildRoof(layout: Layout, group: THREE.Group, mat: Mats, top: number) {
       for (const end of [0, 1] as const) {
         if (!ext.includes(endSides[end])) continue;
         const l = end === 0 ? l0 : l1;
-        prism(group, [[c0, top], [c1, top], [hi, top + D * t]], end === 0 ? l : l - WALL, end === 0 ? l + WALL : l, ax, mat.wall);
+        prism(group, [[c0, top], [c1, top], [hi, top + D * t]], end === 0 ? l : l - WALL, end === 0 ? l + WALL : l, ax, mat.wood);
       }
       const inward = w.primaryDir > 0 ? -1 : 1;
       prism(group, [[hi, top], [hi + inward * WALL, top], [hi + inward * WALL, top + D * t], [hi, top + D * t]], l0, l1, ax, mat.wall);
@@ -556,16 +815,37 @@ function buildRoof(layout: Layout, group: THREE.Group, mat: Mats, top: number) {
       quad(P(L1, eave, C1), P(L0, eave, C1), P(r0, ridgeR, cm), P(r1, ridgeR, cm));
       if (hipEnd(0)) tris.push(P(L0, eave, C1), P(L0, eave, C0), P(r0, ridgeR, cm));
       if (hipEnd(1)) tris.push(P(L1, eave, C0), P(L1, eave, C1), P(r1, ridgeR, cm));
+      // gąsiory na kalenicy i narożach, deski czołowe i rynny przy okapach, wiatrownice na szczytach
+      if (r1 - r0 > 0.05) beam(group, P(r0, ridgeR + 0.05, cm), P(r1, ridgeR + 0.05, cm), 0.26, 0.12, mat.trim);
+      if (hipEnd(0)) for (const C of [C0, C1]) beam(group, P(L0, eave + 0.05, C), P(r0, ridgeR + 0.05, cm), 0.22, 0.1, mat.trim);
+      if (hipEnd(1)) for (const C of [C0, C1]) beam(group, P(L1, eave + 0.05, C), P(r1, ridgeR + 0.05, cm), 0.22, 0.1, mat.trim);
+      for (const C of [C0, C1]) {
+        const out = C === C0 ? -1 : 1;
+        beam(group, P(L0, eave - 0.1, C + out * 0.02), P(L1, eave - 0.1, C + out * 0.02), 0.04, 0.22, mat.trim);
+        beam(group, P(L0, eave - 0.2, C + out * 0.1), P(L1, eave - 0.2, C + out * 0.1), 0.14, 0.12, mat.trim);
+      }
+      for (const end of [0, 1] as const) {
+        const L = end === 0 ? L0 : L1;
+        if (hipEnd(end)) beam(group, P(L - (end === 0 ? 0.02 : -0.02), eave - 0.1, C0), P(L - (end === 0 ? 0.02 : -0.02), eave - 0.1, C1), 0.04, 0.22, mat.trim);
+        else if (ext.includes(endSides[end])) for (const C of [C0, C1]) beam(group, P(L, eave - 0.04, C), P(L, ridgeR - 0.04, cm), 0.06, 0.24, mat.trim);
+      }
       if (!hip) {
         for (const end of [0, 1] as const) {
           if (!ext.includes(endSides[end])) continue;
           const l = end === 0 ? l0 : l1;
-          prism(group, [[c0, top], [c1, top], [cm, ridge]], end === 0 ? l : l - WALL, end === 0 ? l + WALL : l, ax, mat.wall);
+          prism(group, [[c0, top], [c1, top], [cm, ridge]], end === 0 ? l : l - WALL, end === 0 ? l + WALL : l, ax, mat.wood);
         }
       }
     }
     const g = new THREE.BufferGeometry().setFromPoints(tris);
+    // współrzędne tekstury: wzdłuż kalenicy i wzdłuż spadku (1 jednostka = 1 m)
+    const sinP = Math.sin((m.roofPitch * Math.PI) / 180) || 1;
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(tris.flatMap((p) => [ax === "x" ? p.x : p.z, -p.y / sinP]), 2));
     g.computeVertexNormals();
+    // podbitka okapu (od spodu, jaśniejsze drewno)
+    const under = new THREE.BufferGeometry().setFromPoints(tris.map((p) => p.clone().add(new THREE.Vector3(0, -0.16, 0))));
+    under.computeVertexNormals();
+    group.add(new THREE.Mesh(under, mat.soffit));
     const mesh = new THREE.Mesh(g, mat.roof);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -574,6 +854,17 @@ function buildRoof(layout: Layout, group: THREE.Group, mat: Mats, top: number) {
 }
 
 /** Graniastosłup o przekroju wielokąta wypukłego [c, y], rozciągnięty wzdłuż osi skrzydła od l0 do l1. */
+/** Belka / listwa między dwoma punktami (szerokość w, wysokość h). */
+function beam(group: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, w: number, h: number, material: THREE.Material) {
+  const len = a.distanceTo(b);
+  if (len < 0.01) return;
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, len), material);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.lookAt(b);
+  mesh.castShadow = true;
+  group.add(mesh);
+}
+
 function prism(group: THREE.Group, poly: [number, number][], l0: number, l1: number, axis: "x" | "z", material: THREE.Material) {
   const P = (l: number, c: number, y: number) => (axis === "x" ? new THREE.Vector3(l, y, c) : new THREE.Vector3(c, y, l));
   const pts: THREE.Vector3[] = [];
@@ -586,6 +877,8 @@ function prism(group: THREE.Group, poly: [number, number][], l0: number, l1: num
     pts.push(P(l0, a[0], a[1]), P(l1, a[0], a[1]), P(l1, b[0], b[1]), P(l0, a[0], a[1]), P(l1, b[0], b[1]), P(l0, b[0], b[1]));
   }
   const g = new THREE.BufferGeometry().setFromPoints(pts);
+  // tekstura: deski pionowe / rzędy dachówki poziomo (1 jednostka = 1 m)
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(pts.flatMap((p) => (axis === "x" ? [p.z + p.x * 0.001, p.y] : [p.x + p.z * 0.001, p.y])), 2));
   g.computeVertexNormals();
   const mesh = new THREE.Mesh(g, material instanceof THREE.MeshLambertMaterial ? doubleSided(material) : material);
   mesh.castShadow = true;

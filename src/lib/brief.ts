@@ -154,6 +154,8 @@ export const briefSchema = z.object({
     highCeilings: z.boolean(),
     openKitchen: z.boolean(),
     garage: z.number().int().describe("Liczba stanowisk w garażu w bryle: 0, 1 albo 2"),
+    terrace: z.enum(["brak", "otwarty", "zadaszony"]).describe("Taras przy salonie od strony ogrodu/widoku"),
+    fireplace: z.boolean().describe("Kominek w salonie (z kominem)"),
     budget: z.enum(["ekonomiczny", "sredni", "wysoki"]),
   }),
   rooms: z.array(briefRoomSchema),
@@ -197,7 +199,7 @@ export function defaultRooms(h: Brief["household"], prefs: Brief["preferences"])
 export function emptyBrief(): Brief {
   const household = { adults: 2, children: 2, guestsOften: false, reducedMobility: false, workFromHome: 0 };
   const preferences: Brief["preferences"] = {
-    storeys: "dowolnie", shape: "dowolny", bigWindows: false, stairs: "zwykle", highCeilings: false, openKitchen: true, garage: 0, budget: "sredni",
+    storeys: "dowolnie", shape: "dowolny", bigWindows: false, stairs: "zwykle", highCeilings: false, openKitchen: true, garage: 0, terrace: "otwarty", fireplace: false, budget: "sredni",
   };
   return {
     household,
@@ -236,6 +238,11 @@ export function roomRequirement(r: BriefRoom): { minArea: number; minWidth: numb
 
 /** Program pomieszczeń dla generatora układu. */
 export function programFromBrief(b: Brief): ProgramRoom[] {
+  // kominek w salonie – dopisz do mebli salonu (wpływa na jego minimalną wielkość)
+  if (b.preferences.fireplace) {
+    const salon = b.rooms.find((r) => r.type === "salon");
+    if (salon && !salon.furniture.includes("kominek")) b = { ...b, rooms: b.rooms.map((r) => (r === salon ? { ...r, furniture: [...r.furniture, "kominek"] } : r)) };
+  }
   return b.rooms.map((r) => {
     const t: RoomTemplate = ROOM_TYPES[r.type] ?? ROOM_TYPES.inne;
     const req = roomRequirement(r);
@@ -348,6 +355,18 @@ export function proposeMassing(b: Brief, site?: Site): Proposal {
   if (b.plot.viewSide !== "brak") reasons.push(`Strefa dzienna i sypialnie od strony widoku (${SIDE_NAMES[b.plot.viewSide]}).`);
   if (b.preferences.bigWindows) reasons.push("Duże przeszklenia (od podłogi) w pokojach od strony widoku/ogrodu.");
   if (b.preferences.stairs === "reprezentacyjne") reasons.push("Szersza, reprezentacyjna klatka schodowa w holu.");
+  // taras: przy widoku większy i zadaszony (cień dla przeszkleń, siedzenie przy deszczu)
+  const terracePref = b.preferences.terrace ?? "otwarty";
+  const terrace = terracePref === "brak" ? undefined : {
+    depth: b.plot.viewSide !== "brak" ? 4 : 3,
+    covered: terracePref === "zadaszony" || b.plot.viewSide !== "brak",
+  };
+  if (terrace) {
+    reasons.push(b.plot.viewSide !== "brak"
+      ? `Taras widokowy ${terrace.depth} m głębokości${terrace.covered ? ", zadaszony" : ""} przy salonie – wyjście przez przeszklenia od podłogi, miejsce na stół i leżaki.`
+      : `Taras ${terrace.depth} m przy salonie od strony ogrodu${terrace.covered ? ", zadaszony" : ""}, z wyjściem przez drzwi tarasowe.`);
+  }
+  if (b.preferences.fireplace) reasons.push("Kominek w salonie, naprzeciw sofy – komin wyprowadzony nad dach.");
   if (b.preferences.garage > 0) reasons.push(`Garaż na ${b.preferences.garage} ${b.preferences.garage === 1 ? "samochód" : "samochody"} dostawiony do bryły od strony wjazdu.`);
 
   // wymiary – start, potem powiększanie, aż pomieszczenia się zmieszczą
@@ -372,6 +391,8 @@ export function proposeMassing(b: Brief, site?: Site): Proposal {
     bigWindows: b.preferences.bigWindows,
     stairsWidth: b.preferences.stairs === "reprezentacyjne" ? 3.8 : 2.8,
     plot: plotEW > 0 && plotNS > 0 ? { width: plotEW, depth: plotNS } : undefined,
+    terrace,
+    fireplace: !!b.preferences.fireplace,
   });
   if (shape === "L" || shape === "U" || shape === "T") {
     // dopasuj powierzchnię skrzydeł do potrzeb

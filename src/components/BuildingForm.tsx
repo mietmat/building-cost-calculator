@@ -35,7 +35,7 @@ export function BuildingForm({ b, update }: { b: Building; update: Upd }) {
           <SelectField label="Strefa klimatyczna" value={b.zone} onChange={(v) => update((x) => { x.zone = v; })}
             options={([1, 2, 3, 4, 5] as const).map((z) => ({ value: z, label: `${CLIMATE[z].name} – ${CLIMATE[z].station} (${CLIMATE[z].designTemp}°C)` }))} />
           <SelectField label="Standard wykończenia" value={b.finish} onChange={(v) => update((x) => { x.finish = v; })}
-            options={[{ value: "ssz", label: "Stan surowy zamknięty + instalacje" }, { value: "deweloperski", label: "Stan deweloperski" }, { value: "pod_klucz", label: "Pod klucz" }]} />
+            options={[{ value: "ssz", label: "Stan surowy zamknięty + instalacje" }, { value: "deweloperski", label: "Stan deweloperski" }, { value: "pod_klucz", label: "Pod klucz" }, { value: "do_zamieszkania", label: "Do zamieszkania (z kuchnią, meblami, ogrodem)" }]} />
           <NumField label="Współczynnik regionalny cen" value={b.regionalFactor} step={0.05} onChange={(v) => update((x) => { x.regionalFactor = v || 1; })}
             hint="1,0 = średnia; duże miasta ok. 1,1–1,2" />
           <NumField label="Liczba mieszkańców" value={b.occupants} step={1} onChange={(v) => update((x) => { x.occupants = v; })} />

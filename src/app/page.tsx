@@ -52,7 +52,7 @@ export default function Home() {
   }, [current]);
 
   const energy = useMemo(() => (current ? computeEnergy(current.building, current.energyPrices) : null), [current]);
-  const costs = useMemo(() => (current && energy ? computeCosts(current.building, current.priceOverrides, energy.designLoadKW) : null), [current, energy]);
+  const costs = useMemo(() => (current && energy ? computeCosts(current.building, current.priceOverrides, energy.designLoadKW, current.disabledCosts ?? []) : null), [current, energy]);
 
   if (!current || !energy || !costs) return null;
   const b = current.building;
@@ -174,7 +174,13 @@ export default function Home() {
       )}
 
       {(tab === "koszty") && (
-        <CostView c={costs} usableArea={b.usableArea} onPrice={(id, v) => touch((p) => { if (v === null) delete p.priceOverrides[id]; else p.priceOverrides[id] = v; })} />
+        <CostView c={costs} usableArea={b.usableArea}
+          onPrice={(id, v) => touch((p) => { if (v === null) delete p.priceOverrides[id]; else p.priceOverrides[id] = v; })}
+          onToggle={(ids, on) => touch((p) => {
+            const set = new Set(p.disabledCosts ?? []);
+            ids.forEach((id) => (on ? set.delete(id) : set.add(id)));
+            p.disabledCosts = [...set];
+          })} />
       )}
 
       {tab === "energia" && (

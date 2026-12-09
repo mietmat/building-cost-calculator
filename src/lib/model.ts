@@ -7,7 +7,7 @@ import type { Site } from "./site";
 export type ClimateZone = 1 | 2 | 3 | 4 | 5;
 export type RoofType = "dwuspadowy" | "czterospadowy" | "jednospadowy" | "plaski";
 export type Ventilation = "grawitacyjna" | "mechaniczna";
-export type FinishStandard = "ssz" | "deweloperski" | "pod_klucz";
+export type FinishStandard = "ssz" | "deweloperski" | "pod_klucz" | "do_zamieszkania";
 export type BuildingType = "jednorodzinny" | "wielorodzinny";
 export type HeatSourceId =
   | "pc_powietrze"
@@ -63,6 +63,17 @@ export interface Building {
   regionalFactor: number;
   /** Garaż w bryle (nieogrzewany) – powierzchnia netto [m²]. */
   garageArea?: number;
+  /** Taras (m²) i czy jest zadaszony. */
+  terraceArea?: number;
+  terraceCovered?: boolean;
+  /** Z układu pomieszczeń: łazienki i WC, długość zabudowy kuchennej i szaf [mb], kominek. */
+  bathrooms?: number;
+  kitchenRun?: number;
+  wardrobeRun?: number;
+  fireplace?: boolean;
+  /** Działka: powierzchnia [m²] i obwód (ogrodzenie) [m]. */
+  plotArea?: number;
+  plotPerimeter?: number;
 }
 
 export interface Project {
@@ -72,6 +83,8 @@ export interface Project {
   building: Building;
   /** Nadpisane ceny jednostkowe (PLN netto) wg id pozycji kosztorysu. */
   priceOverrides: Record<string, number>;
+  /** Pozycje kosztorysu wyłączone przez użytkownika (np. AGD, meble). */
+  disabledCosts?: string[];
   /** Nadpisane ceny energii i parametry analizy. */
   energyPrices?: Partial<Record<HeatSourceId, number>>;
   extraction?: ExtractionResult;
@@ -118,7 +131,7 @@ export function exampleBuilding(): Building {
     ventilation: "mechaniczna",
     heatRecovery: 0.8,
     occupants: 4,
-    finish: "deweloperski",
+    finish: "do_zamieszkania",
     heatSource: "pc_powietrze",
     pvKWp: 4,
     regionalFactor: 1,

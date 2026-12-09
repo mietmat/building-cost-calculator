@@ -54,17 +54,34 @@ describe("LCC", () => {
 
 describe("kosztorys", () => {
   it("koszt m² stanu deweloperskiego w realistycznym zakresie (2026)", () => {
-    const c = computeCosts(exampleBuilding());
+    const c = computeCosts({ ...exampleBuilding(), finish: "deweloperski" });
     expect(c.perM2Gross).toBeGreaterThan(4000);
     expect(c.perM2Gross).toBeLessThan(8000);
   });
-  it("pod klucz droższy niż deweloperski, a ten niż SSZ", () => {
+  it("do zamieszkania droższe niż pod klucz, to niż deweloperski, a ten niż SSZ", () => {
     const b = exampleBuilding();
-    const dew = computeCosts(b).gross;
+    const dew = computeCosts({ ...b, finish: "deweloperski" }).gross;
     const klucz = computeCosts({ ...b, finish: "pod_klucz" }).gross;
     const ssz = computeCosts({ ...b, finish: "ssz" }).gross;
+    const full = computeCosts({ ...b, finish: "do_zamieszkania" });
+    expect(full.gross).toBeGreaterThan(klucz);
     expect(klucz).toBeGreaterThan(dew);
     expect(dew).toBeGreaterThan(ssz);
+    // kuchnia z AGD i zagospodarowanie działki są w kosztorysie
+    expect(full.items.some((i) => i.id === "kuchnia" && i.net > 0)).toBe(true);
+    expect(full.items.some((i) => i.id === "agd" && i.net > 0)).toBe(true);
+    expect(full.items.some((i) => i.id === "ogrodzenie" && i.net > 0)).toBe(true);
+    expect(full.perM2Gross).toBeLessThan(12000);
+  });
+  it("wyłączona pozycja (np. AGD) nie wlicza się do sumy, ale zostaje na liście", () => {
+    const b = { ...exampleBuilding(), finish: "do_zamieszkania" as const };
+    const all = computeCosts(b);
+    const noAgd = computeCosts(b, {}, 8, ["agd"]);
+    const agd = noAgd.items.find((i) => i.id === "agd")!;
+    expect(agd.enabled).toBe(false);
+    expect(agd.net).toBe(0);
+    expect(agd.value).toBeGreaterThan(0);
+    expect(noAgd.net).toBeLessThan(all.net);
   });
   it("nadpisanie ceny działa", () => {
     const base = computeCosts(exampleBuilding());

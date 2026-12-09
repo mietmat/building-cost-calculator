@@ -49,6 +49,10 @@ export interface Massing {
   site?: Site;
   /** Położenie budynku na działce (środek bryły w układzie działki, obrót w stopniach). */
   placement?: Placement;
+  /** Taras od strony ogrodu przy strefie dziennej. */
+  terrace?: { depth: number; covered: boolean };
+  /** Kominek w salonie. */
+  fireplace?: boolean;
 }
 
 /** Pomieszczenie programu funkcjonalnego (np. z wywiadu) z wymaganiami wynikającymi z mebli. */
@@ -376,15 +380,20 @@ export interface MassingMetrics {
   windowArea: number;
   compactness: number; // A/V
   garageArea: number;
+  terraceArea: number;
   /** Wymiary całej bryły z garażem. */
   totalWidth: number;
   totalDepth: number;
 }
 
+/** Taras: prostokąt przy ścianie zewnętrznej (side – ściana budynku, przy której leży). */
+export interface Terrace extends Rect { side: Side; covered: boolean }
+
 export interface Layout {
   massing: Massing;
   wings: Wing[];
   floors: FloorPlan[];
+  terrace: Terrace | null;
   metrics: MassingMetrics;
   warnings: string[];
 }
@@ -764,8 +773,11 @@ export function computeLayout(input: Massing): Layout {
     if (d > 13) warnings.push(`Skrzydło o głębokości ${round(d, 1)} m: środek budynku będzie słabo doświetlony (zalecane ≤ 12 m).`);
   }
 
+  const terrace = terraceRect(m, ws, floors[0].rooms);
+  if (m.terrace && !terrace) warnings.push("Taras: strefa dzienna nie ma ściany od strony ogrodu – taras pominięty.");
   const metrics = computeMetrics(m, ws, floors);
-  return { massing: m, wings: ws, floors, metrics, warnings };
+  metrics.terraceArea = terrace ? round((terrace.x1 - terrace.x0) * (terrace.z1 - terrace.z0), 1) : 0;
+  return { massing: m, wings: ws, floors, terrace, metrics, warnings };
 }
 
 function makeRoom(m: Massing, ws: Wing[], floor: number, isAttic: boolean, id: string, name: string, kind: RoomKind,
@@ -789,8 +801,61 @@ function makeRoom(m: Massing, ws: Wing[], floor: number, isAttic: boolean, id: s
   }
   const exterior = Object.keys(spans) as Side[];
   const room: Room = { id, name, kind, floor, ...r, area: round(area, 1), counted: round(counted, 1), habitable, exterior, windows: [] };
-  room.windows = isAttic ? [] : planWindows(room, w, spans, !!m.bigWindows);
+  // przy tarasie pokoje dzienne dostają przeszklenia od podłogi (wyjście na taras)
+  const glazing = !!m.bigWindows || (!!m.terrace && floor === 0 && kind === "dzienna");
+  room.windows = isAttic ? [] : planWindows(room, w, spans, glazing);
   return room;
+}
+
+/** Strona ogrodowa skrzydła. */
+export function gardenSide(w: Wing): Side {
+  return w.axis === "x" ? (w.primaryDir > 0 ? "S" : "N") : w.primaryDir > 0 ? "E" : "W";
+}
+
+/**
+ * Taras przy salonie (i sąsiednich pokojach dziennych) od strony ogrodu, na całą ich długość,
+ * przycięty do innych skrzydeł – w bryle L/U wchodzi w narożnik i jest osłonięty.
+ */
+function terraceRect(m: Massing, ws: Wing[], ground: Room[]): Terrace | null {
+  if (!m.terrace || m.terrace.depth < 1) return null;
+  const day = ground.filter((r) => r.kind === "dzienna" && r.habitable && !r.unheated);
+  const wingOf = (r: Room) => ws.findIndex((w) => r.x0 >= w.x0 - 0.01 && r.x1 <= w.x1 + 0.01 && r.z0 >= w.z0 - 0.01 && r.z1 <= w.z1 + 0.01);
+  const salon = [...day].sort((a, b) => Number(b.name.startsWith("Salon")) - Number(a.name.startsWith("Salon")) || b.area - a.area)
+    .find((r) => { const wi = wingOf(r); return wi >= 0 && r.exterior.includes(gardenSide(ws[wi])); });
+  if (!salon) return null;
+  const w = ws[wingOf(salon)];
+  const side = gardenSide(w);
+  const horiz = side === "N" || side === "S";
+  const line = side === "S" ? w.z1 : side === "N" ? w.z0 : side === "E" ? w.x1 : w.x0;
+  // pokoje dzienne w tym samym pasie, stykające się z salonem
+  const same = day.filter((r) => wingOf(r) === wingOf(salon) && r.exterior.includes(side));
+  let [a, b] = horiz ? [salon.x0, salon.x1] : [salon.z0, salon.z1];
+  for (let grow = true; grow;) {
+    grow = false;
+    for (const r of same) {
+      const [ra, rb] = horiz ? [r.x0, r.x1] : [r.z0, r.z1];
+      if (rb >= a - 0.3 && ra < a) { a = ra; grow = true; }
+      if (ra <= b + 0.3 && rb > b) { b = rb; grow = true; }
+    }
+  }
+  a -= WALL / 2; b += WALL / 2;
+  const d = m.terrace.depth;
+  const out = side === "S" || side === "E" ? 1 : -1;
+  const [c0, c1] = out > 0 ? [line, line + d] : [line - d, line];
+  // przytnij do innych skrzydeł i garażu
+  const g = garageRect(m);
+  const obstacles: Rect[] = [...ws.filter((o) => o !== w), ...(g ? [g] : [])];
+  const mid = (a + b) / 2;
+  for (const o of obstacles) {
+    const [oa, ob, oc0, oc1] = horiz ? [o.x0, o.x1, o.z0, o.z1] : [o.z0, o.z1, o.x0, o.x1];
+    if (oc1 <= c0 + 0.01 || oc0 >= c1 - 0.01 || ob <= a || oa >= b) continue;
+    if (oa <= mid && ob >= mid) return null;
+    if (ob <= mid) a = Math.max(a, ob);
+    else b = Math.min(b, oa);
+  }
+  if (b - a < 2.4) return null;
+  const r: Rect = horiz ? { x0: a, x1: b, z0: c0, z1: c1 } : { z0: a, z1: b, x0: c0, x1: c1 };
+  return { ...r, side, covered: m.terrace.covered };
 }
 
 /** Najdłuższy odcinek boku pomieszczenia, za którym jest już tylko ściana zewnętrzna (współrzędne wzdłuż boku). */
@@ -901,6 +966,7 @@ function computeMetrics(m: Massing, ws: Wing[], floors: FloorPlan[]): MassingMet
     windowArea: round(wallWindows + roofWindows, 1),
     compactness: round((wallArea + roofArea + footprint) / Math.max(1, volume), 2),
     garageArea: floors[0].rooms.filter((r) => r.unheated).reduce((a, r) => a + r.area, 0),
+    terraceArea: 0,
     totalWidth: round(m.width + garageWidth(m.garage ?? 0), 2),
     totalDepth: round(m.depth, 2),
   };
@@ -923,5 +989,25 @@ export function applyLayout(b: Building, layout: Layout): Building {
   out.floor.area = x.footprint;
   out.windows.area = x.windowArea;
   out.garageArea = round(x.garageArea, 1);
+  out.terraceArea = x.terraceArea;
+  out.terraceCovered = !!layout.terrace?.covered;
+  // z układu pomieszczeń
+  const rooms = layout.floors.flatMap((f) => f.rooms);
+  out.bathrooms = Math.max(1, rooms.filter((r) => r.kind === "sanitarna").length);
+  const furn = (re: RegExp) => (m.program ?? []).flatMap((p) => p.furniture).filter((f) => re.test(f));
+  const runOf = (label: string) => parseFloat(label.match(/(\d+(?:[.,]\d+)?)\s*(m|cm)\b/)?.[1]?.replace(",", ".") ?? "0") * (/\bcm\b/.test(label) ? 0.01 : 1);
+  const kitchen = furn(/^Zabudowa kuchenna/).reduce((a, f) => a + runOf(f), 0) + furn(/^Wyspa/).length * 2;
+  out.kitchenRun = round(kitchen > 0 ? kitchen : m.openKitchen ? 6 : 4.5, 1);
+  const bedrooms = rooms.filter((r) => r.kind === "nocna").length;
+  const wardrobes = furn(/^Szafa/).reduce((a, f) => a + (runOf(f) || 1.5), 0);
+  out.wardrobeRun = round(wardrobes > 0 ? wardrobes : bedrooms * 2 + 1.5, 1);
+  out.fireplace = !!m.fireplace;
+  if (m.site) {
+    out.plotArea = m.site.area;
+    out.plotPerimeter = round(m.site.polygon.reduce((a, p, i) => { const q = m.site!.polygon[(i + 1) % m.site!.polygon.length]; return a + Math.hypot(q[0] - p[0], q[1] - p[1]); }, 0), 0);
+  } else if (m.plot) {
+    out.plotArea = round(m.plot.width * m.plot.depth, 0);
+    out.plotPerimeter = round(2 * (m.plot.width + m.plot.depth), 0);
+  }
   return out;
 }
