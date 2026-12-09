@@ -78,7 +78,7 @@ export function ImportPdf({ onExtracted, onSkip }: { onExtracted: (x: Extraction
       )}
       {error && <p className="mt-4 rounded-lg bg-bad/10 px-3 py-2 text-sm text-bad">{error}</p>}
       <div className="mt-4 text-sm">
-        <button className="text-accent underline underline-offset-2" onClick={onSkip}>Nie mam PDF – zaprojektuję bryłę i układ pomieszczeń</button>
+        <button className="text-accent underline underline-offset-2" onClick={onSkip}>Nie mam PDF – porozmawiam z architektem o nowym domu</button>
       </div>
     </Card>
   );

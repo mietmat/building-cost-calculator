@@ -5,7 +5,7 @@ export const extractionSchema = z.object({
   name: z.string().optional().describe("Nazwa projektu / budynku"),
   type: z.enum(["jednorodzinny", "wielorodzinny"]).optional(),
   location: z.string().optional().describe("Miejscowość / adres inwestycji, jeśli podano"),
-  zone: z.number().int().min(1).max(5).optional().describe("Strefa klimatyczna 1–5 (jeśli podana lub wynika z lokalizacji)"),
+  zone: z.number().int().optional().describe("Strefa klimatyczna 1–5 (jeśli podana lub wynika z lokalizacji)"),
   usableArea: z.number().optional().describe("Powierzchnia użytkowa [m²]"),
   heatedArea: z.number().optional().describe("Powierzchnia ogrzewana [m²]"),
   footprintArea: z.number().optional().describe("Powierzchnia zabudowy [m²]"),

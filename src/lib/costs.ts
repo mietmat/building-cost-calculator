@@ -71,6 +71,7 @@ const ITEMS: ItemDef[] = [
   { id: "kominy", stage: "sso", name: "Komin / kanały wentylacyjne", unit: "szt", price: 7000, qty: (b, c) => (c.hasChimney || b.ventilation === "grawitacyjna" ? 1 : 0) },
   { id: "dach", stage: "sso", name: "Konstrukcja dachu i pokrycie", unit: "m²", price: 540, qty: (b) => b.roof.area },
   { id: "rynny", stage: "sso", name: "Rynny i obróbki blacharskie", unit: "mb", price: 190, qty: (b) => b.perimeter * 1.1 },
+  { id: "garaz", stage: "ssz", name: "Garaż w bryle (fundamenty, ściany, strop, posadzka, brama)", unit: "m²", price: 2600, qty: (b) => b.garageArea ?? 0 },
   { id: "okna", stage: "ssz", name: "Okna i drzwi balkonowe (U ≤ 0,9) z montażem", unit: "m²", price: 1650, qty: (b) => b.windows.area },
   { id: "drzwi_zewn", stage: "ssz", name: "Drzwi zewnętrzne", unit: "szt", price: 6500, qty: (b) => b.doors.count },
   { id: "ocieplenie_dachu", stage: "ssz", name: "Ocieplenie dachu / stropodachu", unit: "m²", price: 150, qty: (b) => b.roof.area },

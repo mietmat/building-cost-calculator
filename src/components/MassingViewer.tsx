@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
-import { Layout, OVERHANG, PARTITION, RoomKind, Side, WALL, Wing, exteriorSides, wallTop } from "@/lib/massing";
+import { Layout, OVERHANG, PARTITION, RoomKind, Side, WALL, Wing, exteriorSides, garageRect, wallTop } from "@/lib/massing";
 
 /** "bryla" – widok z zewnątrz; liczba – przekrój poziomy danej kondygnacji. */
 export type ViewMode = "bryla" | number;
@@ -25,7 +25,7 @@ export const KIND_LABELS: Record<RoomKind, string> = {
 
 const PLAN_CUT = 1.1; // wysokość przekroju poziomego
 
-interface Opening { side: Side; line: number; a: number; b: number; sill: number; height: number; door: boolean; floor: number }
+interface Opening { side: Side; line: number; a: number; b: number; sill: number; height: number; door: boolean; gate?: boolean; floor: number }
 
 export default function MassingViewer({ layout, view }: { layout: Layout; view: ViewMode }) {
   const host = useRef<HTMLDivElement>(null);
@@ -118,12 +118,13 @@ export default function MassingViewer({ layout, view }: { layout: Layout; view: 
     c.scene.add(group);
     c.group = group;
 
-    const { width: W, depth: D } = layout.massing;
+    const W = layout.metrics.totalWidth;
+    const D = layout.massing.depth;
     const H = layout.metrics.ridgeHeight;
-    const key = `${layout.massing.shape}|${Math.round(W)}|${Math.round(D)}|${view === "bryla" ? "b" : "p"}`;
+    const key = `${layout.massing.shape}|${Math.round(W)}|${Math.round(D)}|${layout.massing.gardenFacing ?? "S"}|${view === "bryla" ? "b" : "p"}`;
     if (key !== c.fitKey) {
       c.fitKey = key;
-      const size = Math.max(W, D, H * 1.5);
+      const size = Math.max(W, D, H * 1.5) * 1.15 + 2; // z zapasem na różę wiatrów
       if (view === "bryla") c.camera.position.set(size * 0.95, H * 0.7 + size * 0.55, size * 1.25);
       else {
         const y = typeof view === "number" ? layout.floors[view]?.y ?? 0 : 0;
@@ -141,7 +142,7 @@ function disposeGroup(g: THREE.Object3D) {
   const mats = new Set<THREE.Material>();
   g.traverse((o) => {
     if (o instanceof CSS2DObject) o.element.remove();
-    if (o instanceof THREE.Mesh) {
+    if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
       o.geometry.dispose();
       (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m));
     }
@@ -155,7 +156,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
   const m = layout.massing;
   const ws = layout.wings;
   const group = new THREE.Group();
-  group.position.set(-m.width / 2, 0, -m.depth / 2);
+  group.position.set(-layout.metrics.totalWidth / 2, 0, -m.depth / 2);
 
   const mat = {
     wall: new THREE.MeshLambertMaterial({ color: "#f3efe6" }),
@@ -166,6 +167,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     glass: new THREE.MeshLambertMaterial({ color: "#3b5568", transparent: true, opacity: 0.85 }),
     frame: new THREE.MeshLambertMaterial({ color: "#3a3d40" }),
     door: new THREE.MeshLambertMaterial({ color: "#7a5236" }),
+    gate: new THREE.MeshLambertMaterial({ color: "#9aa0a6" }),
     partition: new THREE.MeshLambertMaterial({ color: "#8b918b" }),
     slab: new THREE.MeshLambertMaterial({ color: "#c9ccc4" }),
     kinds: Object.fromEntries(Object.entries(KIND_COLORS).map(([k, c]) => [k, new THREE.MeshLambertMaterial({ color: c })])) as unknown as Record<RoomKind, THREE.Material>,
@@ -228,6 +230,21 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     }
   }
 
+  // garaż: ściany (bez ściany przy domu), brama od strony wejścia, stropodach
+  const g = garageRect(m);
+  if (g) {
+    const gw: Wing = { ...g, axis: "x", primaryDir: 1 };
+    const gTop = plan ? PLAN_CUT : 2.9;
+    const material = plan && view === 0 ? mat.wallCut : mat.wall;
+    const gateW = (m.garage ?? 1) >= 2 ? 5 : 2.6;
+    const cx = (g.x0 + g.x1) / 2;
+    wallWithOpenings(gw, "N", 0, gTop, [{ side: "N", line: g.z0, a: cx - gateW / 2, b: cx + gateW / 2, sill: 0, height: 2.3, door: true, gate: true, floor: 0 }], material);
+    wallWithOpenings(gw, "E", 0, gTop, [], material);
+    wallWithOpenings(gw, "S", 0, gTop, [], material);
+    if (!plan) box(g.x0 - 0.1, 2.9, g.z0 - 0.1, g.x1 + 0.1, 3.2, g.z1 + 0.1, mat.flatRoof);
+    box(g.x0, -0.25, g.z0, g.x1, -0.005, g.z1, mat.plinth, false);
+  }
+
   function wallWithOpenings(w: Wing, side: Side, y0: number, y1: number, ops: Opening[], material: THREE.Material) {
     const horiz = side === "N" || side === "S";
     const [from, to] = horiz ? [w.x0, w.x1] : [w.z0, w.z1];
@@ -248,7 +265,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
       if (o.sill > 0) piece(a, b, y0, Math.min(y1, y0 + o.sill), material);
       if (oTop < y1) piece(a, b, oTop, y1, material);
       const gy0 = y0 + o.sill;
-      if (oTop > gy0) piece(a, b, gy0, oTop, o.door ? mat.door : mat.glass, WALL * 0.42);
+      if (oTop > gy0) piece(a, b, gy0, oTop, o.gate ? mat.gate : o.door ? mat.door : mat.glass, WALL * 0.42);
       cur = b;
     }
     piece(cur, to, y0, y1, material);
@@ -263,8 +280,9 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
       for (const w of ws) box(w.x0 - 0.03, f.y - 0.06, w.z0 - 0.03, w.x1 + 0.03, f.y + 0.02, w.z1 + 0.03, mat.slab, false);
     }
     buildRoof(layout, group, mat, top);
-    label(`${fmtM(m.width)} m`, m.width / 2, 0.1, m.depth + 1.6, "massing-dim");
-    label(`${fmtM(m.depth)} m`, m.width + 1.6, 0.1, m.depth / 2, "massing-dim");
+    const tw = layout.metrics.totalWidth;
+    label(`${fmtM(tw)} m`, tw / 2, 0.1, m.depth + 1.6, "massing-dim");
+    label(`${fmtM(m.depth)} m`, tw + 1.6, 0.1, m.depth / 2, "massing-dim");
   } else {
     const fl = layout.floors[view as number];
     if (fl) {
@@ -293,14 +311,70 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     }
   }
 
-  // strzałka północy na terenie
+  // obrót: strona ogrodowa (lokalnie +z) na stronę świata z briefu; północ zawsze w -z
+  const outer = new THREE.Group();
+  const pivot = new THREE.Group();
+  pivot.rotation.y = { S: 0, E: Math.PI / 2, N: Math.PI, W: -Math.PI / 2 }[m.gardenFacing ?? "S"];
+  pivot.add(group);
+  outer.add(pivot);
+  const R = Math.max(layout.metrics.totalWidth, m.depth) / 2;
+  // róża wiatrów na gruncie: okrąg, kreski co 45°, strzałka północy i litery kierunków (zasłaniane przez bryłę)
+  const Rc = R + 3;
+  const ringPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 96; i++) {
+    const t = (i / 96) * Math.PI * 2;
+    ringPts.push(new THREE.Vector3(Math.cos(t) * Rc, 0.02, Math.sin(t) * Rc));
+  }
+  const compassMat = new THREE.LineBasicMaterial({ color: "#8a9692" });
+  outer.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ringPts), compassMat));
+  const ticks: THREE.Vector3[] = [];
+  for (let i = 0; i < 8; i++) {
+    const t = (i / 8) * Math.PI * 2;
+    const [c, sn] = [Math.cos(t), Math.sin(t)];
+    const len = i % 2 === 0 ? 0.9 : 0.45;
+    ticks.push(new THREE.Vector3(c * (Rc - len), 0.02, sn * (Rc - len)), new THREE.Vector3(c * (Rc + len), 0.02, sn * (Rc + len)));
+  }
+  outer.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ticks), compassMat));
   const arrow = new THREE.Shape([new THREE.Vector2(0, -1.1), new THREE.Vector2(0.6, 0.5), new THREE.Vector2(0, 0.2), new THREE.Vector2(-0.6, 0.5)]);
   const north = new THREE.Mesh(new THREE.ShapeGeometry(arrow), new THREE.MeshBasicMaterial({ color: "#1f6f5c" }));
   north.rotation.x = -Math.PI / 2;
-  north.position.set(m.width / 2, 0.02, -2.6);
-  group.add(north);
-  if (plan) label("N", m.width / 2, 0.1, -4.2, "massing-north");
-  return group;
+  north.position.set(0, 0.03, -Rc - 0.2);
+  outer.add(north);
+  const dirs: [string, string, number, number, boolean][] = [
+    ["N", "północ", 0, -1, true],
+    ["E", "wschód", 1, 0, false],
+    ["S", "południe", 0, 1, false],
+    ["W", "zachód", -1, 0, false],
+  ];
+  for (const [letter, word, dx, dz, main] of dirs) {
+    const cv = document.createElement("canvas");
+    cv.width = 256;
+    cv.height = 160;
+    const g = cv.getContext("2d")!;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = main ? "#1f6f5c" : "#3d4744";
+    g.font = "bold 96px system-ui, sans-serif";
+    g.fillText(letter, 128, 62);
+    g.font = "34px system-ui, sans-serif";
+    g.fillText(word, 128, 135);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.anisotropy = 4;
+    const sprite = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    sprite.rotation.x = -Math.PI / 2;
+    const d = Rc + (dz < 0 ? 2.9 : 1.9);
+    sprite.position.set(dx * d, 0.04, dz * d);
+    outer.add(sprite);
+  }
+  // obrys działki (osie świata, budynek na środku)
+  if (m.plot) {
+    const [hx, hz] = [m.plot.width / 2, m.plot.depth / 2];
+    const pts = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz], [-hx, -hz]].map(([x, z]) => new THREE.Vector3(x, 0.03, z));
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: "#5f6b66", dashSize: 0.8, gapSize: 0.5 }));
+    line.computeLineDistances();
+    outer.add(line);
+  }
+  return outer;
 }
 
 function shortName(n: string) {

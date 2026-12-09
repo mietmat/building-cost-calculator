@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { BuildingForm } from "@/components/BuildingForm";
 import { CostView } from "@/components/CostView";
 import { EnergyView } from "@/components/EnergyView";
+import { ArchitectPanel } from "@/components/ArchitectPanel";
 import { ImportPdf } from "@/components/ImportPdf";
 import { MassingPanel } from "@/components/MassingPanel";
 import { Stat } from "@/components/ui";
@@ -10,17 +11,19 @@ import { applyExtraction } from "@/lib/apply-extraction";
 import { computeCosts } from "@/lib/costs";
 import { computeEnergy } from "@/lib/energy";
 import type { Extraction } from "@/lib/extraction-schema";
+import { emptyBrief, proposeMassing } from "@/lib/brief";
 import { applyLayout, computeLayout, defaultMassing } from "@/lib/massing";
 import { Building, Project, exampleBuilding } from "@/lib/model";
 import { fmt, loadProjects, newProject, pln, saveProjects } from "@/lib/storage";
 
-type Tab = "import" | "bryla" | "dane" | "koszty" | "energia";
+type Tab = "import" | "wywiad" | "bryla" | "dane" | "koszty" | "energia";
 const TABS: { id: Tab; label: string }[] = [
   { id: "import", label: "1. Projekt PDF" },
-  { id: "bryla", label: "2. Bryła 3D i pomieszczenia" },
-  { id: "dane", label: "3. Dane budynku" },
-  { id: "koszty", label: "4. Koszt budowy" },
-  { id: "energia", label: "5. Energia i eksploatacja" },
+  { id: "wywiad", label: "2. Wywiad z architektem" },
+  { id: "bryla", label: "3. Bryła 3D i pomieszczenia" },
+  { id: "dane", label: "4. Dane budynku" },
+  { id: "koszty", label: "5. Koszt budowy" },
+  { id: "energia", label: "6. Energia i eksploatacja" },
 ];
 
 export default function Home() {
@@ -119,12 +122,28 @@ export default function Home() {
         <button className="ml-auto whitespace-nowrap rounded-lg px-4 py-2 text-sm text-muted hover:text-ink" onClick={() => window.print()}>Drukuj raport</button>
       </nav>
 
-      {tab === "import" && <ImportPdf onExtracted={onExtracted} onSkip={() => { touch(() => {}); setTab("bryla"); }} />}
+      {tab === "import" && <ImportPdf onExtracted={onExtracted} onSkip={() => { touch(() => {}); setTab("wywiad"); }} />}
+
+      {tab === "wywiad" && (
+        <ArchitectPanel
+          brief={current.brief ?? emptyBrief()}
+          chat={current.chat ?? []}
+          onBrief={(x) => touch((p) => { p.brief = x; })}
+          onChat={(c) => touch((p) => { p.chat = c; })}
+          onDesign={() => {
+            const { massing, reasons } = proposeMassing(current.brief ?? emptyBrief());
+            touch((p) => { p.brief = p.brief ?? emptyBrief(); p.massing = massing; p.designNotes = reasons; p.building = applyLayout(p.building, computeLayout(massing)); });
+            setTab("bryla");
+          }}
+        />
+      )}
 
       {tab === "bryla" && (
         <MassingPanel
           massing={current.massing ?? defaultMassing(b)}
           applied={!!current.massing}
+          notes={current.designNotes}
+          onBackToBrief={() => setTab("wywiad")}
           onChange={(m) => touch((p) => { p.massing = m; p.building = applyLayout(p.building, computeLayout(m)); })}
         />
       )}

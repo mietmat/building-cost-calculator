@@ -20,7 +20,7 @@ export function applyExtraction(base: Building, x: Extraction): { building: Buil
   set("name", x.name, "nazwa");
   set("type", x.type, "typ budynku");
   set("location", x.location, "lokalizacja");
-  set("zone", x.zone as ClimateZone | undefined, "strefa klimatyczna");
+  set("zone", (x.zone && x.zone >= 1 && x.zone <= 5 ? x.zone : undefined) as ClimateZone | undefined, "strefa klimatyczna");
   set("usableArea", x.usableArea, "powierzchnia użytkowa");
   set("heatedArea", x.heatedArea, "powierzchnia ogrzewana");
   set("footprintArea", x.footprintArea, "powierzchnia zabudowy");

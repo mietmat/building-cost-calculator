@@ -12,7 +12,9 @@ const MassingViewer = dynamic(() => import("./MassingViewer"), {
   loading: () => <div className="flex h-[460px] items-center justify-center rounded-xl border border-line text-sm text-muted sm:h-[540px]">Ładuję podgląd 3D…</div>,
 });
 
-export function MassingPanel({ massing, applied, onChange }: { massing: Massing; applied: boolean; onChange: (m: Massing) => void }) {
+export function MassingPanel({ massing, applied, notes, onChange, onBackToBrief }: {
+  massing: Massing; applied: boolean; notes?: string[]; onChange: (m: Massing) => void; onBackToBrief: () => void;
+}) {
   const layout = useMemo(() => computeLayout(massing), [massing]);
   const m = layout.massing;
   const [view, setView] = useState<ViewMode>("bryla");
@@ -22,6 +24,12 @@ export function MassingPanel({ massing, applied, onChange }: { massing: Massing;
 
   return (
     <div className="space-y-5">
+      {notes && notes.length > 0 && m.program && (
+        <Card title="Dlaczego taka bryła" aside={<button className="text-sm text-accent underline underline-offset-2" onClick={onBackToBrief}>← Wróć do wywiadu</button>}>
+          <ul className="list-disc space-y-1 pl-5 text-sm">{notes.map((n, i) => <li key={i} className={n.startsWith("Uwaga") ? "text-warn" : ""}>{n}</li>)}</ul>
+          <p className="mt-3 text-xs text-muted">To punkt wyjścia – poniżej możesz zmienić kształt, wymiary i dach, a układ pomieszczeń przeliczy się od razu.</p>
+        </Card>
+      )}
       <Card title="Bryła budynku" aside={<span className="text-xs text-muted">Wejście od północy, ogród od południa</span>}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" role="radiogroup" aria-label="Kształt bryły">
           {SHAPES.map((s) => (
@@ -56,11 +64,30 @@ export function MassingPanel({ massing, applied, onChange }: { massing: Massing;
               ...(m.storeyMode === "poddasze" ? [] : [{ value: "plaski" as const, label: "Płaski" }]),
             ]} />
           {m.roofType !== "plaski" && <NumField label="Kąt dachu" unit="°" step={1} value={m.roofPitch} onChange={(x) => set({ roofPitch: x })} />}
+          <SelectField label="Ogród / widok od strony" value={m.gardenFacing ?? "S"} onChange={(x) => set({ gardenFacing: x })}
+            options={[{ value: "S", label: "Południe" }, { value: "E", label: "Wschód" }, { value: "W", label: "Zachód" }, { value: "N", label: "Północ" }]} />
+          <SelectField label="Garaż" value={m.garage ?? 0} onChange={(x) => set({ garage: x })}
+            options={[{ value: 0 as const, label: "Bez garażu" }, { value: 1 as const, label: "1 stanowisko" }, { value: 2 as const, label: "2 stanowiska" }]} />
+          <SelectField label="Okna od ogrodu" value={m.bigWindows ? "duze" : "zwykle"} onChange={(x) => set({ bigWindows: x === "duze" })}
+            options={[{ value: "zwykle", label: "Zwykłe (min. 1/8 podłogi)" }, { value: "duze", label: "Duże przeszklenia od podłogi" }]} />
+          {m.storeyMode !== "parterowy" && (
+            <SelectField label="Schody" value={(m.stairsWidth ?? 2.8) > 3.2 ? "repr" : "zwykle"} onChange={(x) => set({ stairsWidth: x === "repr" ? 3.8 : 2.8 })}
+              options={[{ value: "zwykle", label: "Zwykłe" }, { value: "repr", label: "Reprezentacyjne (szersze)" }]} />
+          )}
           {m.storeyMode === "poddasze" && <NumField label="Ścianka kolankowa" unit="m" step={0.1} value={m.kneeWall} onChange={(x) => set({ kneeWall: x })} hint="Zwykle 0,8–1,2 m" />}
         </div>
       </Card>
 
       <Card title="Program funkcjonalny">
+        {m.program ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <p>Program z wywiadu: <strong>{m.program.length}</strong> pomieszczeń; minimalne powierzchnie wynikają z mebli, które mają się w nich zmieścić.</p>
+            <span className="flex gap-3">
+              <button className="text-accent underline underline-offset-2" onClick={onBackToBrief}>Zmień w wywiadzie</button>
+              <button className="text-muted underline underline-offset-2" onClick={() => set({ program: undefined })}>Użyj programu typowego</button>
+            </span>
+          </div>
+        ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <NumField label="Sypialnie (z główną)" step={1} value={m.bedrooms} onChange={(x) => set({ bedrooms: x })} />
           <SelectField label="Kuchnia" value={m.openKitchen ? "otwarta" : "zamknieta"} onChange={(x) => set({ openKitchen: x === "otwarta" })}
@@ -68,6 +95,7 @@ export function MassingPanel({ massing, applied, onChange }: { massing: Massing;
           <SelectField label="Gabinet" value={m.office ? "tak" : "nie"} onChange={(x) => set({ office: x === "tak" })}
             options={[{ value: "nie", label: "Nie" }, { value: "tak", label: "Tak" }]} />
         </div>
+        )}
         <p className="mt-3 text-xs text-muted">
           Układ jest propozycją wg zasad: strefa dzienna na parterze i od ogrodu, sypialnie w strefie nocnej (piętro, poddasze albo osobne skrzydło),
           pomieszczenia obsługi (wiatrołap, WC, kuchnia, techniczne) od strony wejścia, korytarz w środku skrzydła, okna w pokojach min. 1/8 powierzchni podłogi.
@@ -130,6 +158,7 @@ function Metrics({ layout }: { layout: Layout }) {
     ["Okna", `${fmt(x.windowArea, 1)} m²`],
     ["Kubatura ogrzewana", `${fmt(x.volume)} m³`],
     ["Wysokość do kalenicy", `${fmt(x.ridgeHeight, 2)} m`],
+    ...(x.garageArea > 0 ? [["Garaż (nieogrzewany)", `${fmt(x.garageArea, 1)} m²`] as [string, string]] : []),
     ["Współczynnik kształtu A/V", `${fmt(x.compactness, 2)} 1/m`],
   ];
   return (
@@ -148,27 +177,33 @@ function Rooms({ layout }: { layout: Layout }) {
     <Card title="Zestawienie pomieszczeń">
       <div className="grid gap-6 lg:grid-cols-2">
         {layout.floors.map((f) => {
-          const sum = f.rooms.reduce((a, r) => a + r.counted, 0);
+          const sum = f.rooms.filter((r) => !r.unheated).reduce((a, r) => a + r.counted, 0);
+          const prog = layout.massing.program;
           const rooms = [...f.rooms].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind));
           return (
             <div key={f.index}>
               <h3 className="mb-2 text-sm font-semibold">{f.name}</h3>
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-muted">
-                  <tr><th className="py-1 font-normal">Pomieszczenie</th><th className="py-1 font-normal">Wymiary</th><th className="py-1 text-right font-normal">Pow. [m²]</th></tr>
+                  <tr><th className="py-1 font-normal">Pomieszczenie</th><th className="py-1 font-normal">Wymiary</th>{prog && <th className="py-1 text-right font-normal">Wymagane</th>}<th className="py-1 text-right font-normal">Pow. [m²]</th></tr>
                 </thead>
                 <tbody>
-                  {rooms.map((r) => (
-                    <tr key={r.id} className="border-t border-line">
-                      <td className="py-1.5"><span className="mr-2 inline-block h-2.5 w-2.5 rounded-sm align-middle" style={{ background: KIND_COLORS[r.kind] }} />{r.name}</td>
+                  {rooms.map((r) => {
+                    const req = prog?.find((p) => p.name === r.name);
+                    const short = req && r.counted < req.minArea - 0.2;
+                    return (
+                    <tr key={r.id} className="border-t border-line" title={req?.furniture.length ? `Meble: ${req.furniture.join(", ")}` : undefined}>
+                      <td className="py-1.5"><span className="mr-2 inline-block h-2.5 w-2.5 rounded-sm align-middle" style={{ background: KIND_COLORS[r.kind] }} />{r.name}{r.unheated && <span className="ml-1 text-xs text-muted">(nieogrzewany)</span>}</td>
                       <td className="num py-1.5 text-muted">{fmt(r.x1 - r.x0, 1)} × {fmt(r.z1 - r.z0, 1)}</td>
-                      <td className="num py-1.5 text-right">
+                      {prog && <td className="num py-1.5 text-right text-muted">{req ? fmt(req.minArea, 1) : ""}</td>}
+                      <td className={`num py-1.5 text-right ${short ? "font-medium text-bad" : ""}`}>
                         {fmt(r.counted, 1)}
                         {f.attic && r.counted !== r.area && <span className="ml-1 text-xs text-muted">({fmt(r.area, 1)})</span>}
                       </td>
                     </tr>
-                  ))}
-                  <tr className="border-t border-ink/30 font-medium"><td className="py-1.5">Razem</td><td /><td className="num py-1.5 text-right">{fmt(sum, 1)}</td></tr>
+                    );
+                  })}
+                  <tr className="border-t border-ink/30 font-medium"><td className="py-1.5">Razem (ogrzewane)</td><td />{prog && <td />}<td className="num py-1.5 text-right">{fmt(sum, 1)}</td></tr>
                 </tbody>
               </table>
               {f.attic && <p className="mt-1 text-xs text-muted">Na poddaszu powierzchnię pod skosami liczy się: poniżej 1,4 m – 0%, 1,4–2,2 m – 50%, powyżej – 100%. W nawiasie powierzchnia podłogi.</p>}

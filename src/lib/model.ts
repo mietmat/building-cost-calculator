@@ -1,3 +1,4 @@
+import type { Brief } from "./brief";
 import type { Massing } from "./massing";
 
 /** Model budynku – wszystkie wielkości w jednostkach SI (m, m², m³, W/(m²K)). */
@@ -59,6 +60,8 @@ export interface Building {
   pvKWp: number;
   /** Współczynnik regionalny cen (1 = średnia krajowa). */
   regionalFactor: number;
+  /** Garaż w bryle (nieogrzewany) – powierzchnia netto [m²]. */
+  garageArea?: number;
 }
 
 export interface Project {
@@ -73,6 +76,11 @@ export interface Project {
   extraction?: ExtractionResult;
   /** Bryła 3D z układem pomieszczeń; gdy jest, geometria budynku jest z niej liczona. */
   massing?: Massing;
+  /** Brief z wywiadu z architektem i sama rozmowa. */
+  brief?: Brief;
+  chat?: { role: "user" | "assistant"; content: string }[];
+  /** Uzasadnienie zaproponowanej bryły. */
+  designNotes?: string[];
 }
 
 export interface ExtractionResult {

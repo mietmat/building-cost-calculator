@@ -33,6 +33,43 @@ export interface Massing {
   bedrooms: number;
   openKitchen: boolean;
   office: boolean;
+  /** Program pomieszczeń z wywiadu z inwestorem; gdy brak – program typowy. */
+  program?: ProgramRoom[];
+  /** Garaż w bryle: liczba stanowisk. */
+  garage?: 0 | 1 | 2;
+  /** Strona świata, na którą wychodzi strona ogrodowa budynku (domyślnie południe). */
+  gardenFacing?: Side;
+  /** Duże przeszklenia od podłogi w pokojach od strony ogrodu/widoku. */
+  bigWindows?: boolean;
+  stairsWidth?: number;
+  /** Wymiary działki w osiach świata: width – wschód–zachód, depth – północ–południe. */
+  plot?: { width: number; depth: number };
+}
+
+/** Pomieszczenie programu funkcjonalnego (np. z wywiadu) z wymaganiami wynikającymi z mebli. */
+export interface ProgramRoom {
+  name: string;
+  kind: RoomKind;
+  side: "P" | "S";
+  floor: "parter" | "pietro" | "dowolnie";
+  target: number;
+  minArea: number;
+  minWidth: number;
+  habitable: boolean;
+  flexible?: boolean;
+  furniture: string[];
+}
+
+export const GARAGE_DEPTH = 6.8;
+export const garageWidth = (n: number) => (n >= 2 ? 6.8 : n === 1 ? 4.4 : 0);
+
+export interface Rect { x0: number; z0: number; x1: number; z1: number }
+
+/** Garaż dostawiony do wschodniego szczytu skrzydła głównego, od strony wejścia. */
+export function garageRect(m: Massing): Rect | null {
+  const gw = garageWidth(m.garage ?? 0);
+  if (!gw) return null;
+  return { x0: m.width, z0: 0, x1: m.width + gw, z1: Math.min(GARAGE_DEPTH, m.shape === "prostokat" ? m.depth : Math.max(m.barDepth, GARAGE_DEPTH)) };
 }
 
 export const WALL = 0.45; // ściana zewnętrzna z ociepleniem
@@ -107,6 +144,7 @@ export function normalizeMassing(m: Massing): Massing {
   out.roofPitch = round(clamp(m.roofPitch, out.roofType === "jednospadowy" ? 3 : 10, 55), 1);
   out.kneeWall = round(clamp(m.kneeWall, 0, 1.6), 2);
   out.bedrooms = Math.round(clamp(m.bedrooms, 1, 8));
+  out.stairsWidth = round(clamp(m.stairsWidth ?? STAIRS_WIDTH, 2.4, 4.5), 2);
   return out;
 }
 
@@ -138,7 +176,7 @@ export function wings(m: Massing): Wing[] {
 
 const EPS = 1e-6;
 
-export function insideFootprint(ws: Wing[], x: number, z: number): boolean {
+export function insideFootprint(ws: Rect[], x: number, z: number): boolean {
   return ws.some((w) => x > w.x0 + EPS && x < w.x1 - EPS && z > w.z0 + EPS && z < w.z1 - EPS);
 }
 
@@ -200,6 +238,7 @@ interface RoomSpec {
   /** Może przejść na drugą stronę korytarza, gdy po jednej brakuje miejsca. */
   flexible?: boolean;
   minArea?: number;
+  minWidth?: number;
 }
 
 const P = (name: string, kind: RoomKind, target: number, extra: Partial<RoomSpec> = {}): RoomSpec =>
@@ -220,8 +259,24 @@ function kitchen(m: Massing): RoomSpec {
 }
 
 /** Lista pomieszczeń dla kondygnacji, w kolejności strefa dzienna → nocna. */
+const KIND_ORDER: Record<RoomKind, number> = { komunikacja: 0, dzienna: 1, techniczna: 2, sanitarna: 3, nocna: 4 };
+
+function customProgram(m: Massing, floor: number, prog: ProgramRoom[]): RoomSpec[] {
+  const two = m.storeyMode !== "parterowy";
+  const floorOf = (r: ProgramRoom) => (!two ? 0 : r.floor === "parter" ? 0 : r.floor === "pietro" ? 1 : r.kind === "nocna" ? 1 : 0);
+  const list: RoomSpec[] = prog
+    .filter((r) => floorOf(r) === floor)
+    .map((r) => ({ name: r.name, kind: r.kind, target: r.target, side: r.side, habitable: r.habitable, flexible: r.flexible, minArea: r.minArea, minWidth: r.minWidth }));
+  if (list.some((r) => r.kind === "nocna") && !list.some((r) => r.kind === "sanitarna")) list.push(S("Łazienka", "sanitarna", 6, { minArea: 4 }));
+  if (floor === 0 && !list.some((r) => r.kind === "sanitarna")) list.push(S("WC", "sanitarna", 2.5, { minArea: 2 }));
+  list.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
+  if (two) list.unshift(S(m.stairsWidth && m.stairsWidth > 3.2 ? "Schody reprezentacyjne" : "Schody", "komunikacja", 0, { fixedWidth: m.stairsWidth ?? STAIRS_WIDTH }));
+  return list;
+}
+
 function program(m: Massing, floor: number): RoomSpec[] {
-  const stairs = S("Schody", "komunikacja", 0, { fixedWidth: STAIRS_WIDTH });
+  if (m.program?.length) return customProgram(m, floor, m.program);
+  const stairs = S("Schody", "komunikacja", 0, { fixedWidth: m.stairsWidth ?? STAIRS_WIDTH });
   if (m.storeyMode === "parterowy") {
     return [
       S("Wiatrołap", "komunikacja", 5),
@@ -287,6 +342,8 @@ export interface Room {
   area: number;
   /** Powierzchnia użytkowa wliczana (na poddaszu z uwzględnieniem skosów). */
   counted: number;
+  /** Pomieszczenie nieogrzewane poza powierzchnią użytkową domu (garaż). */
+  unheated?: boolean;
   habitable: boolean;
   exterior: Side[];
   windows: WindowSpec[];
@@ -313,6 +370,10 @@ export interface MassingMetrics {
   volume: number;
   windowArea: number;
   compactness: number; // A/V
+  garageArea: number;
+  /** Wymiary całej bryły z garażem. */
+  totalWidth: number;
+  totalDepth: number;
 }
 
 export interface Layout {
@@ -328,10 +389,19 @@ interface Segment {
   side: "P" | "S";
   axis: "x" | "z";
   l0: number; l1: number; c0: number; c1: number;
+  /** Odcinek bez ściany zewnętrznej – tylko pomieszczenia, które nie potrzebują okna. */
+  dark?: boolean;
+}
+
+interface Bands {
+  segs: Segment[];
+  corridor: [number, number] | null;
+  halls: { l0: number; l1: number; c0: number; c1: number }[];
+  l0: number; l1: number;
 }
 
 /** Dzieli wnętrze skrzydła na pas pokoi od ogrodu, korytarz i pas pomieszczeń obsługi. */
-function wingBands(ws: Wing[], wi: number) {
+function basicBands(ws: Wing[], wi: number): Bands {
   const w = ws[wi];
   const r = interior(ws, w);
   const [l0, l1, c0, c1] = w.axis === "x" ? [r.x0, r.x1, r.z0, r.z1] : [r.z0, r.z1, r.x0, r.x1];
@@ -353,18 +423,33 @@ function wingBands(ws: Wing[], wi: number) {
   } else {
     segs.push(seg("P", c0, c1));
   }
-  // Fragment pasa, który od zewnątrz przylega do innego skrzydła (np. środek skrzydła głównego w bryle T),
-  // nie ma okna: robimy z niego hol łączący skrzydła.
-  const halls: { l0: number; l1: number; c0: number; c1: number }[] = [];
+  return { segs, corridor, halls: [], l0, l1 };
+}
+
+/** Pasy wszystkich skrzydeł; fragmenty pasów zasłonięte przez inne skrzydło są dzielone osobno. */
+function allBands(ws: Wing[]): Bands[] {
+  const basics = ws.map((_, i) => basicBands(ws, i));
+  const corridors = basics.map((b, i) => (b.corridor ? rectOf(ws[i].axis, b.l0, b.l1, b.corridor[0], b.corridor[1]) : null));
+  return basics.map((b, wi) => splitBlocked(ws, wi, b, corridors));
+}
+
+/**
+ * Fragment pasa, który od zewnątrz przylega do innego skrzydła, nie ma okna. Dzielimy go na:
+ * hol tam, gdzie dochodzi korytarz sąsiedniego skrzydła; pokój przy ścianie szczytowej (okno w szczycie);
+ * do 1,5 m dla sąsiedniego pokoju z oknem; resztę dla pomieszczeń bez okien (garderoba, spiżarnia, łazienka).
+ */
+function splitBlocked(ws: Wing[], wi: number, basic: Bands, corridors: (Rect | null)[]): Bands {
+  const w = ws[wi];
+  const halls: Bands["halls"] = [];
   const out: Segment[] = [];
-  for (const s of segs) {
+  const ends: Segment[] = [];
+  const dark: Segment[] = [];
+  for (const s of basic.segs) {
     const outward = s.side === "P" ? w.primaryDir : -w.primaryDir;
     const edge = outward > 0 ? s.c1 : s.c0;
-    const blockedAt = (l: number) => {
-      const c = edge + outward * (WALL + 0.05);
-      return w.axis === "x" ? insideFootprint(ws, l, c) : insideFootprint(ws, c, l);
-    };
-    let pieces: [number, number, boolean][] = [];
+    const probe = edge + outward * (WALL + 0.05);
+    const blockedAt = (l: number) => (w.axis === "x" ? insideFootprint(ws, l, probe) : insideFootprint(ws, probe, l));
+    const pieces: [number, number, boolean][] = [];
     const step = 0.1;
     for (let l = s.l0; l < s.l1 - EPS; l += step) {
       const b = blockedAt(Math.min(l + step / 2, s.l1));
@@ -372,34 +457,50 @@ function wingBands(ws: Wing[], wi: number) {
       if (last && last[2] === b) last[1] = Math.min(l + step, s.l1);
       else pieces.push([l, Math.min(l + step, s.l1), b]);
     }
-    // zablokowany odcinek przy końcu pasa ma okno w ścianie szczytowej – zostaje dla pokoi
-    pieces = pieces.map((p, i) => [p[0], p[1], p[2] && i > 0 && i < pieces.length - 1] as [number, number, boolean]);
-    let merged: [number, number, boolean][] = [];
-    for (const p of pieces) {
-      const last = merged[merged.length - 1];
-      if (last && last[2] === p[2]) last[1] = p[1];
-      else merged.push([...p]);
-    }
-    // sąsiednie pokoje zabierają po 1,5 m zasłoniętego odcinka (mają okno na pozostałej części ściany), reszta to hol
-    merged = merged.flatMap(([a, b, blocked]) => {
-      if (!blocked || b - a <= 3) return [[a, b, blocked] as [number, number, boolean]];
-      const half = Math.max(1.5, (b - a - 3) / 2);
-      const mid = (a + b) / 2;
-      return [[a, mid - half, false], [mid - half, mid + half, true], [mid + half, b, false]] as [number, number, boolean][];
+    type Kind = "free" | "hall" | "end" | "dark";
+    const typed: [number, number, Kind][] = [];
+    pieces.forEach(([a, b, blocked], i) => {
+      if (!blocked) { typed.push([a, b, "free"]); return; }
+      let h0 = Infinity, h1 = -Infinity;
+      corridors.forEach((r, j) => {
+        if (!r || j === wi) return;
+        const [rl0, rl1, rc0, rc1] = w.axis === "x" ? [r.x0, r.x1, r.z0, r.z1] : [r.z0, r.z1, r.x0, r.x1];
+        if (probe < rc0 - 0.01 || probe > rc1 + 0.01) return;
+        const lo = Math.max(a, rl0), hi = Math.min(b, rl1);
+        if (hi > lo) { h0 = Math.min(h0, lo); h1 = Math.max(h1, hi); }
+      });
+      if (h1 < h0) { h0 = (a + b) / 2 - 0.9; h1 = (a + b) / 2 + 0.9; }
+      if (h1 - h0 < 1.8) { const mid = (h0 + h1) / 2; h0 = mid - 0.9; h1 = mid + 0.9; }
+      h0 = Math.max(a, h0); h1 = Math.min(b, h1);
+      const atStart = i === 0, atEnd = i === pieces.length - 1;
+      // lewa reszta
+      if (h0 - a > 0.3) {
+        const len = h0 - a;
+        if (atStart) { const k = Math.min(4.5, len); typed.push([a, a + k, "end"]); if (len - k > 0.3) typed.push([a + k, h0, "dark"]); else typed[typed.length - 1][1] = h0; }
+        else { const k = Math.min(0.9, len); typed.push([a, a + k, "free"]); if (len - k > 0.3) typed.push([a + k, h0, "dark"]); else typed[typed.length - 1][1] = h0; }
+      } else h0 = a;
+      typed.push([h0, h1, "hall"]);
+      // prawa reszta
+      if (b - h1 > 0.3) {
+        const len = b - h1;
+        if (atEnd) { const k = Math.min(4.5, len); if (len - k > 0.3) typed.push([h1, b - k, "dark"]); typed.push([len - k > 0.3 ? b - k : h1, b, "end"]); }
+        else { const k = Math.min(0.9, len); if (len - k > 0.3) typed.push([h1, b - k, "dark"]); typed.push([len - k > 0.3 ? b - k : h1, b, "free"]); }
+      } else typed[typed.length - 1][1] = b;
     });
-    const joined: [number, number, boolean][] = [];
-    for (const p of merged) {
+    const joined: [number, number, Kind][] = [];
+    for (const p of typed) {
       const last = joined[joined.length - 1];
-      if (last && last[2] === p[2]) last[1] = p[1];
-      else joined.push([...p]);
+      if (last && last[2] === p[2] && p[2] !== "end") last[1] = p[1];
+      else joined.push([...p] as [number, number, Kind]);
     }
-    merged = joined;
-    for (const [a, b, blocked] of merged) {
-      if (blocked) halls.push({ l0: a, l1: b, c0: s.c0, c1: s.c1 });
-      else out.push({ ...s, l0: a, l1: b });
+    for (const [a, b, kind] of joined) {
+      if (b - a < 0.3) continue;
+      if (kind === "hall") halls.push({ l0: a, l1: b, c0: s.c0, c1: s.c1 });
+      else if (kind === "dark") dark.push({ ...s, side: "S", dark: true, l0: a, l1: b });
+      else (kind === "end" ? ends : out).push({ ...s, l0: a, l1: b });
     }
   }
-  return { segs: out, corridor, halls, l0, l1 };
+  return { ...basic, segs: [...out, ...ends, ...dark], halls };
 }
 
 function rectOf(axis: "x" | "z", l0: number, l1: number, c0: number, c1: number) {
@@ -419,18 +520,69 @@ function fillSide(segs: Segment[], specs: RoomSpec[]): { spec: RoomSpec; seg: Se
   }
   const usable = avail.filter((s) => s.l1 - s.l0 > 0.5);
   if (!usable.length) return out;
-  const caps = usable.map((s) => (s.l1 - s.l0) * (s.c1 - s.c0));
+  // odcinki bez okien: łazienki, garderoby, spiżarnie, techniczne (od końca listy – strefa nocna)
+  let rest0 = specs.filter((s) => !s.fixedWidth);
+  const groupsDark: [Segment, RoomSpec[]][] = [];
+  const light = usable.filter((s) => !s.dark);
+  if (light.length) {
+    for (const seg of usable.filter((s) => s.dark)) {
+      const cap = (seg.l1 - seg.l0) * (seg.c1 - seg.c0);
+      const picked: RoomSpec[] = [];
+      let sum = 0;
+      let widthSum = 0;
+      const segLen = seg.l1 - seg.l0;
+      for (const spec of [...rest0].reverse()) {
+        if (spec.habitable || (spec.kind !== "sanitarna" && spec.kind !== "techniczna")) continue;
+        const mw = Math.max(spec.minWidth ?? 1.2, (spec.minArea ?? 0) / (seg.c1 - seg.c0), (seg.c1 - seg.c0) / 2.8);
+        if ((spec.minArea ?? 0) > cap * 1.05 || sum + spec.target > cap * 1.3 || widthSum + mw > segLen + 0.05) continue;
+        picked.unshift(spec);
+        widthSum += mw;
+        sum += spec.target;
+        if (sum >= cap * 0.8) break;
+      }
+      rest0 = rest0.filter((s) => !picked.includes(s));
+      groupsDark.push([seg, picked]);
+    }
+  }
+  const lightSegs = light.length ? light : usable;
+  out.push(...layoutGroups(groupsDark));
+  const caps = lightSegs.map((s) => (s.l1 - s.l0) * (s.c1 - s.c0));
   const totalCap = caps.reduce((a, b) => a + b, 0);
   // minimalna szerokość: pokoje 2,7 m, pozostałe 1,5 m (wąskie pomieszczenia są nieużyteczne)
-  const avgDepth = totalCap / usable.reduce((a, s) => a + s.l1 - s.l0, 0);
-  const rest = specs.filter((s) => !s.fixedWidth).map((s) => ({ ...s, target: Math.max(s.target, (s.habitable ? 2.7 : 1.5) * avgDepth) }));
+  const avgDepth = totalCap / lightSegs.reduce((a, s) => a + s.l1 - s.l0, 0);
+  const rest = rest0.map((s) => ({ ...s, target: Math.max(s.target, (s.minWidth ?? (s.habitable ? 2.7 : 1.5)) * avgDepth) }));
   const groups = splitIntoSegments(rest, caps);
-  usable.forEach((s, i) => {
-    const g = groups[i].length ? groups[i] : [s.side === "P" ? P("Pokój dodatkowy", "nocna", 1) : S("Schowek", "techniczna", 1)];
+  out.push(...layoutGroups(lightSegs.map((s, i) => [s, groups[i]] as [Segment, RoomSpec[]])));
+  return out;
+}
+
+/** Rozkłada pomieszczenia każdego odcinka wzdłuż niego (puste odcinki dostają pomieszczenie dodatkowe). */
+function layoutGroups(groups: [Segment, RoomSpec[]][]): { spec: RoomSpec; seg: Segment; l0: number; l1: number }[] {
+  const out: { spec: RoomSpec; seg: Segment; l0: number; l1: number }[] = [];
+  groups.forEach(([s, grp]) => {
+    const g = grp.length ? [...grp] : [s.side === "P" && !s.dark ? P("Pokój dodatkowy", "nocna", 1) : S("Schowek", "techniczna", 1)];
+    // odcinek wyraźnie za duży na swoje pomieszczenia – dokładamy pomieszczenie zamiast rozciągać istniejące
+    const cap = (s.l1 - s.l0) * (s.c1 - s.c0);
+    const need = g.reduce((a, x) => a + x.target, 0);
+    if (grp.length && cap > need * 1.8 && cap - need > 8) {
+      const extra = cap - need * 1.2;
+      const n = Math.max(1, Math.round(extra / ((s.c1 - s.c0) * 4)));
+      for (let i = 0; i < n; i++) {
+        const suffix = n > 1 ? ` ${i + 1}` : "";
+        g.push(s.side === "P" && !s.dark ? P(`Pokój dodatkowy${suffix}`, "nocna", extra / n, { minArea: 8 }) : S(`Pom. gospodarcze${suffix}`, "techniczna", extra / n));
+      }
+    }
     const sum = g.reduce((a, x) => a + x.target, 0);
+    const len = s.l1 - s.l0;
+    // najpierw minimalne szerokości (meble, dobra praktyka), resztę długości dzielimy proporcjonalnie
+    const mins = g.map((x) => Math.max(x.minWidth ?? (x.habitable ? 2.4 : 1.2), s.dark ? (s.c1 - s.c0) / 2.8 : 0));
+    const minSum = mins.reduce((a, x) => a + x, 0);
+    const widths = minSum <= len
+      ? g.map((x, k) => mins[k] + Math.max(0, ((len * x.target) / sum - mins[k])) * ((len - minSum) / Math.max(EPS, g.reduce((a, y, q) => a + Math.max(0, (len * y.target) / sum - mins[q]), 0))))
+      : g.map((x) => (len * x.target) / sum);
     let l = s.l0;
     g.forEach((spec, k) => {
-      const next = k === g.length - 1 ? s.l1 : l + ((s.l1 - s.l0) * spec.target) / sum;
+      const next = k === g.length - 1 ? s.l1 : l + widths[k];
       out.push({ spec, seg: s, l0: l, l1: next });
       l = next;
     });
@@ -449,9 +601,13 @@ function splitIntoSegments(rooms: RoomSpec[], caps: number[]): RoomSpec[][] {
   const capTotal = caps.reduce((a, b) => a + b, 0);
   const cost = (from: number, to: number, seg: number) => {
     if (from === to) return caps[seg] * 4; // pusty odcinek – kara, ale dopuszczalny
-    const need = (rooms.slice(from, to).reduce((a, r) => a + r.target, 0) * capTotal) / total;
+    const group = rooms.slice(from, to);
+    const need = (group.reduce((a, r) => a + r.target, 0) * capTotal) / total;
     const ratio = caps[seg] / need;
-    return Math.log(ratio) ** 2 * need;
+    // minimalne powierzchnie (meble) są prawie twarde: brak miejsca kosztuje dużo
+    const minNeed = group.reduce((a, r) => a + (r.minArea ?? 0), 0);
+    const short = Math.max(0, minNeed - caps[seg]);
+    return Math.log(ratio) ** 2 * need + short * short * 20;
   };
   // programowanie dynamiczne: best[i][j] – najlepszy koszt dla pierwszych j pokoi w pierwszych i odcinkach
   const best: number[][] = Array.from({ length: k + 1 }, () => Array(n + 1).fill(Infinity));
@@ -544,7 +700,7 @@ export function computeLayout(input: Massing): Layout {
   const nFloors = m.storeyMode === "parterowy" ? 1 : 2;
   const attic = m.storeyMode === "poddasze";
 
-  const bands = ws.map((_, i) => wingBands(ws, i));
+  const bands = allBands(ws);
   const segsP = bands.flatMap((b) => b.segs.filter((s) => s.side === "P"));
   const segsS = bands.flatMap((b) => b.segs.filter((s) => s.side === "S"));
   const area = (ss: Segment[]) => ss.reduce((a, s) => a + (s.l1 - s.l0) * (s.c1 - s.c0), 0);
@@ -553,7 +709,7 @@ export function computeLayout(input: Massing): Layout {
   for (let f = 0; f < nFloors; f++) {
     const isAttic = attic && f === 1;
     let specs = program(m, f);
-    const stairsArea = specs.some((s) => s.fixedWidth) ? STAIRS_WIDTH * ((segsS[0] ?? segsP[0]).c1 - (segsS[0] ?? segsP[0]).c0) : 0;
+    const stairsArea = specs.some((s) => s.fixedWidth) ? (m.stairsWidth ?? STAIRS_WIDTH) * ((segsS[0] ?? segsP[0]).c1 - (segsS[0] ?? segsP[0]).c0) : 0;
     specs = balance(specs, area(segsP), Math.max(0, area(segsS) - (segsS.length ? stairsArea : 0)));
     if (!segsS.length) specs.forEach((s) => (s.side = "P"));
     if (!segsS.length && specs.some((s) => s.fixedWidth)) {
@@ -584,6 +740,16 @@ export function computeLayout(input: Massing): Layout {
     checkFloor(m, ws, floors[f], specs, warnings);
   }
 
+  const g = garageRect(m);
+  if (g) {
+    const r = { x0: g.x0 + 0.05, z0: g.z0 + WALL, x1: g.x1 - WALL, z1: g.z1 - WALL };
+    const area = round((r.x1 - r.x0) * (r.z1 - r.z0), 1);
+    floors[0].rooms.push({
+      id: "garaz", name: `Garaż (${m.garage} ${m.garage === 1 ? "stanowisko" : "stanowiska"})`, kind: "techniczna", floor: 0, ...r,
+      area, counted: area, unheated: true, habitable: false, exterior: ["N", "E", "S"], windows: [],
+    });
+  }
+
   if (m.storeyHeight - SLAB < 2.5) {
     warnings.push(`Wysokość pomieszczeń w świetle ${(m.storeyHeight - SLAB).toFixed(2)} m – WT wymagają min. 2,50 m w pokojach. Zwiększ wysokość kondygnacji.`);
   }
@@ -612,17 +778,18 @@ function makeRoom(m: Massing, ws: Wing[], floor: number, isAttic: boolean, id: s
   }
   const spans: Partial<Record<Side, [number, number]>> = {};
   for (const s of ["N", "S", "W", "E"] as Side[]) {
-    const span = exteriorSpan(ws, r, s);
+    const g = floor === 0 ? garageRect(m) : null;
+    const span = exteriorSpan(g ? [...ws, g] : ws, r, s);
     if (span) spans[s] = span;
   }
   const exterior = Object.keys(spans) as Side[];
   const room: Room = { id, name, kind, floor, ...r, area: round(area, 1), counted: round(counted, 1), habitable, exterior, windows: [] };
-  room.windows = isAttic ? [] : planWindows(room, w, spans);
+  room.windows = isAttic ? [] : planWindows(room, w, spans, !!m.bigWindows);
   return room;
 }
 
 /** Najdłuższy odcinek boku pomieszczenia, za którym jest już tylko ściana zewnętrzna (współrzędne wzdłuż boku). */
-function exteriorSpan(ws: Wing[], r: { x0: number; z0: number; x1: number; z1: number }, s: Side): [number, number] | null {
+function exteriorSpan(ws: Rect[], r: { x0: number; z0: number; x1: number; z1: number }, s: Side): [number, number] | null {
   const [ax, az, bx, bz] = sideSegment(r, s);
   const [dx, dz] = OUT[s];
   const horiz = s === "N" || s === "S";
@@ -643,7 +810,7 @@ function exteriorSpan(ws: Wing[], r: { x0: number; z0: number; x1: number; z1: n
 }
 
 /** Okna: w pokojach min. 1/8 powierzchni podłogi (WT), w łazience/technicznym małe okno, w korytarzu brak. */
-function planWindows(r: Room, w: Wing, spans: Partial<Record<Side, [number, number]>>): WindowSpec[] {
+function planWindows(r: Room, w: Wing, spans: Partial<Record<Side, [number, number]>>, bigWindows: boolean): WindowSpec[] {
   if (!r.exterior.length || r.kind === "komunikacja") return [];
   const len = (s: Side) => spans[s]![1] - spans[s]![0];
   const center = (s: Side) => (spans[s]![0] + spans[s]![1]) / 2;
@@ -653,9 +820,12 @@ function planWindows(r: Room, w: Wing, spans: Partial<Record<Side, [number, numb
     const need = (r.area / 8) * 1.15;
     const big = r.name === "Salon" || r.name === "Jadalnia";
     return sides.map((s, i) => {
-      const height = big && s === primarySide ? 2.2 : 1.5;
+      const panorama = bigWindows && s === primarySide && r.habitable;
+      const height = panorama ? 2.4 : big && s === primarySide ? 2.2 : 1.5;
       const share = sides.length === 2 ? (i === 0 ? 0.65 : 0.35) : 1;
-      const width = Math.max(0.6, Math.min(len(s) - 0.8, (need * share) / height));
+      const width = panorama
+        ? Math.max(0.6, Math.min(len(s) - 0.8, Math.max((need * share) / height, len(s) * (r.kind === "dzienna" ? 0.75 : 0.5))))
+        : Math.max(0.6, Math.min(len(s) - 0.8, (need * share) / height));
       return { side: s, center: center(s), width: round(width, 2), height, sill: height > 2 ? 0 : 0.85 };
     }).filter((x) => x.width > 0.5);
   }
@@ -668,7 +838,8 @@ function checkFloor(m: Massing, ws: Wing[], fl: FloorPlan, specs: RoomSpec[], wa
     const spec = specs.find((s) => s.name === r.name);
     const w = r.x1 - r.x0;
     const d = r.z1 - r.z0;
-    if (spec?.minArea && r.counted < spec.minArea) warnings.push(`${label}${r.name} ma ${r.counted} m² (zalecane min. ${spec.minArea} m²).`);
+    if (spec?.minArea && r.counted < spec.minArea - 0.2) warnings.push(`${label}${r.name} ma ${r.counted} m², a ${m.program ? "meble wymagają" : "zalecane jest"} min. ${spec.minArea} m².`);
+    if (spec?.minWidth && Math.min(w, d) < spec.minWidth - 0.05) warnings.push(`${label}${r.name}: szerokość ${round(Math.min(w, d), 2)} m, a meble wymagają min. ${spec.minWidth} m.`);
     if (r.habitable && Math.min(w, d) < 2.4) warnings.push(`${label}${r.name} ma tylko ${round(Math.min(w, d), 2)} m szerokości (zalecane min. 2,4 m).`);
     if (r.habitable && !fl.attic && !r.exterior.length) warnings.push(`${label}${r.name} nie ma ściany zewnętrznej, więc nie dostanie okna.`);
     if (r.habitable && fl.attic) {
@@ -704,7 +875,7 @@ function computeMetrics(m: Massing, ws: Wing[], floors: FloorPlan[]): MassingMet
   }
   const plan = footprint + perimeter * OVERHANG + 4 * OVERHANG * OVERHANG;
   const roofArea = m.roofType === "plaski" ? footprint : plan / Math.cos((m.roofPitch * Math.PI) / 180);
-  const all = floors.flatMap((f) => f.rooms);
+  const all = floors.flatMap((f) => f.rooms).filter((r) => !r.unheated);
   const usable = all.reduce((a, r) => a + r.counted, 0);
   const habitable = all.filter((r) => r.habitable).reduce((a, r) => a + r.counted, 0);
   const volume = floors.reduce((a, f) => a + f.rooms.reduce((s, r) => s + r.counted, 0) * (f.attic ? 2.5 : m.storeyHeight - SLAB), 0);
@@ -724,6 +895,9 @@ function computeMetrics(m: Massing, ws: Wing[], floors: FloorPlan[]): MassingMet
     volume: round(volume, 0),
     windowArea: round(wallWindows + roofWindows, 1),
     compactness: round((wallArea + roofArea + footprint) / Math.max(1, volume), 2),
+    garageArea: floors[0].rooms.filter((r) => r.unheated).reduce((a, r) => a + r.area, 0),
+    totalWidth: round(m.width + garageWidth(m.garage ?? 0), 2),
+    totalDepth: round(m.depth, 2),
   };
 }
 
@@ -743,5 +917,6 @@ export function applyLayout(b: Building, layout: Layout): Building {
   out.roof.area = x.roofArea;
   out.floor.area = x.footprint;
   out.windows.area = x.windowArea;
+  out.garageArea = round(x.garageArea, 1);
   return out;
 }
