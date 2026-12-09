@@ -72,6 +72,9 @@ export function MassingPanel({ massing, applied, notes, onChange, onBackToBrief 
           <SelectField label="Taras" value={!m.terrace ? "brak" : m.terrace.covered ? "zadaszony" : "otwarty"}
             onChange={(x) => set({ terrace: x === "brak" ? undefined : { depth: m.terrace?.depth ?? 3.5, covered: x === "zadaszony" } })}
             options={[{ value: "brak", label: "Bez tarasu" }, { value: "otwarty", label: "Otwarty" }, { value: "zadaszony", label: "Zadaszony" }]} />
+          <SelectField label="Styl" value={m.style ?? "klasyczny"}
+            onChange={(x) => set(x === "gorski" ? { style: x, roofType: m.roofType === "plaski" || m.roofType === "jednospadowy" ? "dwuspadowy" : m.roofType, roofPitch: Math.max(m.roofPitch, 42) } : { style: x })}
+            options={[{ value: "klasyczny" as const, label: "Klasyczny" }, { value: "gorski" as const, label: "Górski" }]} />
           <SelectField label="Kominek" value={m.fireplace ? "tak" : "nie"} onChange={(x) => set({ fireplace: x === "tak" })}
             options={[{ value: "nie", label: "Bez kominka" }, { value: "tak", label: "Kominek w salonie" }]} />
           {m.terrace && <NumField label="Głębokość tarasu" unit="m" step={0.5} value={m.terrace.depth} onChange={(x) => set({ terrace: { ...m.terrace!, depth: Math.max(1.5, Math.min(8, x)) } })} />}

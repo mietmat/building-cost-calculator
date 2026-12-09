@@ -46,3 +46,16 @@ describe("wnętrza na rzutach", () => {
     }
   });
 });
+
+import { emptyBrief as eb, proposeMassing as pm } from "@/lib/brief";
+import { computeLayout as cl } from "@/lib/massing";
+it("styl górski: poddasze, stromy dach dwuspadowy, szeroki okap", () => {
+  const b = eb();
+  b.preferences.style = "gorski";
+  const { massing } = pm(b);
+  expect(massing.style).toBe("gorski");
+  expect(massing.storeyMode).toBe("poddasze");
+  expect(massing.roofType).toBe("dwuspadowy");
+  expect(massing.roofPitch).toBeGreaterThanOrEqual(42);
+  expect(cl(massing).floors.some((f) => f.attic)).toBe(true);
+});

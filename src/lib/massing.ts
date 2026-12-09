@@ -53,7 +53,13 @@ export interface Massing {
   terrace?: { depth: number; covered: boolean };
   /** Kominek w salonie. */
   fireplace?: boolean;
+  /** Styl architektoniczny: górski – stromy dach z naczółkami, duży okap z widocznymi krokwiami, drewniane szczyty z przeszkleniem i balkonem, kamień. */
+  style?: Style;
 }
+
+export type Style = "klasyczny" | "gorski";
+/** Okap: w stylu górskim szeroki (ok. 1 m), jak w budownictwie podhalańskim. */
+export const overhangOf = (m: Pick<Massing, "style">) => (m.style === "gorski" ? 1.1 : OVERHANG);
 
 /** Pomieszczenie programu funkcjonalnego (np. z wywiadu) z wymaganiami wynikającymi z mebli. */
 export interface ProgramRoom {
@@ -943,7 +949,8 @@ function computeMetrics(m: Massing, ws: Wing[], floors: FloorPlan[]): MassingMet
       else gables += ends * (D * D * t) / 2 + (w.axis === "x" ? w.x1 - w.x0 : w.z1 - w.z0) * D * t;
     }
   }
-  const plan = footprint + perimeter * OVERHANG + 4 * OVERHANG * OVERHANG;
+  const ov = overhangOf(m);
+  const plan = footprint + perimeter * ov + 4 * ov * ov;
   const roofArea = m.roofType === "plaski" ? footprint : plan / Math.cos((m.roofPitch * Math.PI) / 180);
   const all = floors.flatMap((f) => f.rooms).filter((r) => !r.unheated);
   const usable = all.reduce((a, r) => a + r.counted, 0);

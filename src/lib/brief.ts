@@ -157,6 +157,7 @@ export const briefSchema = z.object({
     garage: z.number().int().describe("Liczba stanowisk w garażu w bryle: 0, 1 albo 2"),
     terrace: z.enum(["brak", "otwarty", "zadaszony"]).describe("Taras przy salonie od strony ogrodu/widoku"),
     fireplace: z.boolean().describe("Kominek w salonie (z kominem)"),
+    style: z.enum(["klasyczny", "gorski"]).describe("Styl: klasyczny albo górski (stromy dach z naczółkami, szeroki okap, drewno i kamień, przeszklone szczyty z balkonami)"),
     budget: z.enum(["ekonomiczny", "sredni", "wysoki"]),
   }),
   rooms: z.array(briefRoomSchema),
@@ -200,7 +201,7 @@ export function defaultRooms(h: Brief["household"], prefs: Brief["preferences"])
 export function emptyBrief(): Brief {
   const household = { adults: 2, children: 2, guestsOften: false, reducedMobility: false, workFromHome: 0 };
   const preferences: Brief["preferences"] = {
-    storeys: "dowolnie", shape: "dowolny", bigWindows: false, stairs: "zwykle", highCeilings: false, openKitchen: true, garage: 0, terrace: "otwarty", fireplace: false, budget: "sredni",
+    storeys: "dowolnie", shape: "dowolny", bigWindows: false, stairs: "zwykle", highCeilings: false, openKitchen: true, garage: 0, terrace: "otwarty", fireplace: false, style: "klasyczny", budget: "sredni",
   };
   return {
     household,
@@ -325,10 +326,20 @@ export function proposeMassing(b: Brief, site?: Site): Proposal {
     reasons.push("Zmieniono na parterowy: plan miejscowy dopuszcza jedną kondygnację.");
   }
 
+  // styl górski: poddasze pod stromym dachem dwuspadowym z naczółkami
+  const gorski = b.preferences.style === "gorski";
+  if (gorski && b.preferences.storeys === "dowolnie" && storeyMode === "pietrowy") storeyMode = "poddasze";
+  if (gorski && b.preferences.storeys === "dowolnie" && storeyMode === "parterowy" && b.rules.maxStoreys !== 1 && !b.household.reducedMobility && total >= 100) {
+    storeyMode = "poddasze";
+    const k = reasons.findIndex((r) => r.startsWith("Dom parterowy"));
+    if (k >= 0) reasons.splice(k, 1);
+    reasons.push("W stylu górskim sypialnie na poddaszu pod stromym dachem – z balkonami w przeszklonych szczytach.");
+  }
   // dach
-  let roofType: Massing["roofType"] = b.rules.roofType !== "dowolny" ? b.rules.roofType : storeyMode === "pietrowy" ? (b.preferences.budget === "wysoki" ? "plaski" : "czterospadowy") : "dwuspadowy";
+  let roofType: Massing["roofType"] = b.rules.roofType !== "dowolny" ? b.rules.roofType : gorski ? "dwuspadowy" : storeyMode === "pietrowy" ? (b.preferences.budget === "wysoki" ? "plaski" : "czterospadowy") : "dwuspadowy";
   if (storeyMode === "poddasze" && roofType === "plaski") storeyMode = "pietrowy";
-  let roofPitch = roofType === "jednospadowy" ? 12 : storeyMode === "poddasze" ? 40 : 30;
+  let roofPitch = roofType === "jednospadowy" ? 12 : gorski ? 45 : storeyMode === "poddasze" ? 40 : 30;
+  if (gorski) reasons.push("Styl górski: stromy dach z naczółkami i szerokim okapem na widocznych krokwiach, drewniane szczyty z przeszkleniem i balkonem, kamienne narożniki i cokół.");
   if (b.rules.minPitch > 0) roofPitch = Math.max(roofPitch, b.rules.minPitch);
   if (b.rules.maxPitch > 0) roofPitch = Math.min(roofPitch, b.rules.maxPitch);
   if (b.rules.roofType !== "dowolny") reasons.push(`Dach ${roofType}${roofType !== "plaski" ? `, ${roofPitch}°` : ""} – zgodnie z planem miejscowym.`);
@@ -395,6 +406,7 @@ export function proposeMassing(b: Brief, site?: Site): Proposal {
     plot: plotEW > 0 && plotNS > 0 ? { width: plotEW, depth: plotNS } : undefined,
     terrace,
     fireplace: !!b.preferences.fireplace,
+    style: gorski ? "gorski" : "klasyczny",
   });
   if (shape === "L" || shape === "U" || shape === "T") {
     // dopasuj powierzchnię skrzydeł do potrzeb
