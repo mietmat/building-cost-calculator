@@ -3,6 +3,7 @@ import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { Layout, Massing, SHAPES, STOREY_MODES, ShapeId, computeLayout, normalizeMassing, shapePreset } from "@/lib/massing";
 import { fmt } from "@/lib/storage";
+import { bestPlacement, coverage, parcelLabel, siteWarnings } from "@/lib/site";
 import { Card, NumField, SelectField } from "./ui";
 import type { ViewMode } from "./MassingViewer";
 import { KIND_COLORS, KIND_LABELS } from "./MassingViewer";
@@ -135,7 +136,28 @@ export function MassingPanel({ massing, applied, notes, onChange, onBackToBrief 
         </div>
       )}
 
+      {m.site && (
+        <Card title="Położenie na działce" aside={<span className="text-xs text-muted">{parcelLabel(m.site.info)}</span>}>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <NumField label="Przesunięcie na wschód" unit="m" step={0.5} value={m.placement?.x ?? 0} onChange={(x) => set({ placement: { ...(m.placement ?? { x: 0, z: 0, rot: 0 }), x } })} hint="Ujemne – na zachód" />
+            <NumField label="Przesunięcie na południe" unit="m" step={0.5} value={m.placement?.z ?? 0} onChange={(z) => set({ placement: { ...(m.placement ?? { x: 0, z: 0, rot: 0 }), z } })} hint="Ujemne – na północ" />
+            <NumField label="Obrót" unit="°" step={1} value={m.placement?.rot ?? 0} onChange={(rot) => set({ placement: { ...(m.placement ?? { x: 0, z: 0, rot: 0 }), rot } })} hint="Do granic działki" />
+            <div className="flex flex-col justify-end gap-1">
+              <button className="rounded-lg border border-line px-3 py-2 text-sm hover:border-accent" onClick={() => {
+                const entrance = ({ S: "N", N: "S", E: "W", W: "E" } as const)[m.gardenFacing ?? "S"];
+                set({ placement: bestPlacement(layout, m.site!, m.placement?.rot ?? 0, entrance).placement });
+              }}>Ustaw automatycznie</button>
+              <span className="text-xs text-muted">Zabudowa {String(coverage(layout, m.site)).replace(".", ",")}% działki ({m.site.area} m²)</span>
+            </div>
+          </div>
+        </Card>
+      )}
       <Metrics layout={layout} />
+      {m.site && siteWarnings(layout, m.site).length > 0 && (
+        <Card title="Działka">
+          <ul className="list-disc space-y-1 pl-5 text-sm text-warn">{siteWarnings(layout, m.site).map((w, i) => <li key={i}>{w}</li>)}</ul>
+        </Card>
+      )}
       {layout.warnings.length > 0 && (
         <Card title="Uwagi do układu">
           <ul className="list-disc space-y-1 pl-5 text-sm text-warn">{layout.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>

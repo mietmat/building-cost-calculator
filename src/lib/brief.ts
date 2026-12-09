@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import type { RoomKind, Side } from "./massing";
+import { Site, bestPlacement, extentsAt, parcelAlignment, parcelLabel, siteSlope } from "./site";
 import { Massing, ProgramRoom, computeLayout, normalizeMassing } from "./massing";
 import { round } from "./model";
 
@@ -260,8 +261,28 @@ const SETBACK = 4; // odległość budynku od granicy działki (ściana z oknami
 
 export interface Proposal { massing: Massing; reasons: string[] }
 
-export function proposeMassing(b: Brief): Proposal {
+/** Wymiary i spadek działki z ewidencji do briefu (szerokość = front od strony wjazdu). */
+export function plotFromSite(site: Site, entrance: Side): Pick<Brief["plot"], "width" | "depth" | "slope"> {
+  const ext = extentsAt(site.polygon, parcelAlignment(site.polygon));
+  const frontEW = entrance === "N" || entrance === "S";
+  const s = siteSlope(site).percent;
+  return {
+    width: Math.round(frontEW ? ext.ew : ext.ns),
+    depth: Math.round(frontEW ? ext.ns : ext.ew),
+    slope: s < 3 ? "plaska" : s < 10 ? "lagodna" : "stroma",
+  };
+}
+
+export function proposeMassing(b: Brief, site?: Site): Proposal {
   const reasons: string[] = [];
+  const align = site ? parcelAlignment(site.polygon) : 0;
+  if (site) {
+    b = structuredClone(b);
+    Object.assign(b.plot, plotFromSite(site, b.plot.entranceSide));
+    const sl = siteSlope(site);
+    reasons.push(`Działka ${parcelLabel(site.info)}: ${site.area} m², ok. ${b.plot.width} × ${b.plot.depth} m${sl.percent >= 1 ? `, spadek ${sl.percent}% (różnica ${sl.drop} m)` : ", teren płaski"}.`);
+    if (Math.abs(align) > 0.05) reasons.push(`Bryła obrócona o ${Math.round((align * 180) / Math.PI)}°, równolegle do granic działki.`);
+  }
   const program = programFromBrief(b);
   const total = program.reduce((a, r) => a + r.target, 0);
   // działka w osiach świata (szerokość działki to front od strony wjazdu)
@@ -393,7 +414,13 @@ export function proposeMassing(b: Brief): Proposal {
     else if (m.roofPitch !== roofPitch) reasons.push(`Kąt dachu obniżony do ${m.roofPitch}°, żeby zmieścić się w wysokości ${b.rules.maxRidgeHeight} m.`);
   }
 
-  if (plotEW > 0 && plotNS > 0) {
+  if (site) {
+    const l = computeLayout(m);
+    const best = bestPlacement(l, site, (align * 180) / Math.PI, b.plot.entranceSide);
+    m = { ...m, site, placement: best.placement };
+    if (best.clearance >= SETBACK) reasons.push(`Budynek ustawiony bliżej wjazdu (krótszy podjazd, większy ogród), ${String(Math.round(best.clearance * 10) / 10).replace(".", ",")} m od najbliższej granicy.`);
+    else reasons.push(`Uwaga: na tej działce bryła nie mieści się 4 m od granic (najmniej ${String(Math.max(0, Math.round(best.clearance * 10) / 10)).replace(".", ",")} m). Rozważ piętro, inny kształt albo mniejszy program.`);
+  } else if (plotEW > 0 && plotNS > 0) {
     const l = computeLayout(m);
     const turned = gardenFacing === "E" || gardenFacing === "W";
     const [ew, ns] = turned ? [l.metrics.totalDepth, l.metrics.totalWidth] : [l.metrics.totalWidth, l.metrics.totalDepth];

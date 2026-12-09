@@ -10,6 +10,7 @@ export const maxDuration = 60;
 const bodySchema = z.object({
   messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(4000) })).min(1).max(60),
   brief: z.unknown(),
+  site: z.string().max(600).optional(),
   accessCode: z.string().optional(),
 });
 
@@ -60,7 +61,9 @@ export async function POST(req: Request) {
   if (last.role !== "user") return Response.json({ error: "Ostatnia wiadomość musi być od klienta." }, { status: 400 });
   const messages: Anthropic.Beta.BetaMessageParam[] = history.map((m, i) => ({
     role: m.role,
-    content: i === history.length - 1 ? `Bieżący brief (JSON):\n${JSON.stringify(brief)}\n\nKlient: ${m.content}` : m.content,
+    content: i === history.length - 1 ? `${body.site ? `Działka z ewidencji gruntów (dane GUGiK – wymiary i spadek już znasz, nie pytaj o nie): ${body.site}
+
+` : ""}Bieżący brief (JSON):\n${JSON.stringify(brief)}\n\nKlient: ${m.content}` : m.content,
   }));
 
   try {

@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import { Placement, Site, buildingRotation, footprintOnSite, heightAt, rotY } from "@/lib/site";
 import { Layout, OVERHANG, PARTITION, RoomKind, Side, WALL, Wing, exteriorSides, garageRect, wallTop } from "@/lib/massing";
 
 /** "bryla" – widok z zewnątrz; liczba – przekrój poziomy danej kondygnacji. */
@@ -30,7 +31,7 @@ interface Opening { side: Side; line: number; a: number; b: number; sill: number
 export default function MassingViewer({ layout, view }: { layout: Layout; view: ViewMode }) {
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
-    scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group | null; fitKey: string;
+    scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group | null; fitKey: string; ground: THREE.Mesh;
   } | null>(null);
 
   // scena, renderer i pętla renderowania – raz
@@ -70,7 +71,7 @@ export default function MassingViewer({ layout, view }: { layout: Layout; view: 
     ground.receiveShadow = true;
     scene.add(ground);
 
-    ctx.current = { scene, camera, controls, group: null, fitKey: "" };
+    ctx.current = { scene, camera, controls, group: null, fitKey: "", ground };
 
     const resize = () => {
       const w = el.clientWidth;
@@ -117,14 +118,16 @@ export default function MassingViewer({ layout, view }: { layout: Layout; view: 
     const group = buildModel(layout, view);
     c.scene.add(group);
     c.group = group;
+    c.ground.visible = !layout.massing.site;
 
     const W = layout.metrics.totalWidth;
     const D = layout.massing.depth;
     const H = layout.metrics.ridgeHeight;
-    const key = `${layout.massing.shape}|${Math.round(W)}|${Math.round(D)}|${layout.massing.gardenFacing ?? "S"}|${view === "bryla" ? "b" : "p"}`;
+    const key = `${layout.massing.shape}|${Math.round(W)}|${Math.round(D)}|${layout.massing.gardenFacing ?? "S"}|${layout.massing.site?.info.id ?? ""}|${view === "bryla" ? "b" : "p"}`;
     if (key !== c.fitKey) {
       c.fitKey = key;
-      const size = Math.max(W, D, H * 1.5) * 1.15 + 2; // z zapasem na różę wiatrów
+      // z zapasem na różę wiatrów; na działce trochę dalej, żeby było widać jej granice
+      const size = Math.max(W, D, H * 1.5) * (layout.massing.site ? 1.6 : 1.15) + 2;
       if (view === "bryla") c.camera.position.set(size * 0.95, H * 0.7 + size * 0.55, size * 1.25);
       else {
         const y = typeof view === "number" ? layout.floors[view]?.y ?? 0 : 0;
@@ -147,7 +150,7 @@ function disposeGroup(g: THREE.Object3D) {
       (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m));
     }
   });
-  mats.forEach((m) => m.dispose());
+  mats.forEach((m) => { (m as THREE.MeshBasicMaterial).map?.dispose(); m.dispose(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -311,34 +314,62 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     }
   }
 
-  // obrót: strona ogrodowa (lokalnie +z) na stronę świata z briefu; północ zawsze w -z
+  // Budynek zawsze w środku sceny; działka i teren przesunięte tak, żeby budynek stał w swoim miejscu.
+  // Obrót: strona ogrodowa (lokalnie +z) na stronę świata z briefu (+ dopasowanie do granic działki); północ zawsze w -z.
   const outer = new THREE.Group();
   const pivot = new THREE.Group();
-  pivot.rotation.y = { S: 0, E: Math.PI / 2, N: Math.PI, W: -Math.PI / 2 }[m.gardenFacing ?? "S"];
+  pivot.rotation.y = buildingRotation(m);
   pivot.add(group);
   outer.add(pivot);
+  const site = m.site;
+  const terrain = site?.terrain ?? null;
+  const pl = m.placement ?? { x: 0, z: 0, rot: 0 };
+  // poziom posadzki parteru: najwyższy punkt terenu pod budynkiem (nic nie jest zakopane)
+  const fp = site ? footprintOnSite(layout, pl) : [];
+  const hb = site && terrain ? Math.max(...fp.flat().map(([x, z]) => heightAt(terrain, x, z))) + 0.15 : 0;
+  const gy = (x: number, z: number) => (site && terrain ? heightAt(terrain, x + pl.x, z + pl.z) - hb : 0);
+
+  if (site) {
+    // podmurówka do terenu od niższej strony
+    const rot = buildingRotation(m);
+    const [cx, cz] = [layout.metrics.totalWidth / 2, m.depth / 2];
+    const rects: [number, number, number, number][] = [...ws.map((w) => [w.x0, w.z0, w.x1, w.z1] as [number, number, number, number])];
+    const g = garageRect(m);
+    if (g) rects.push([g.x0, g.z0, g.x1, g.z1]);
+    for (const [x0, z0, x1, z1] of rects) {
+      const low = Math.min(...([[x0, z0], [x1, z0], [x1, z1], [x0, z1]] as [number, number][]).map(([x, z]) => {
+        const [u, v] = rotY(x - cx, z - cz, rot);
+        return gy(u, v);
+      }));
+      if (low < -0.26) box(x0 - 0.02, low - 0.1, z0 - 0.02, x1 + 0.02, -0.25, z1 + 0.02, mat.plinth, false);
+    }
+    outer.add(siteGroup(site, pl, hb));
+  }
+
   const R = Math.max(layout.metrics.totalWidth, m.depth) / 2;
   // róża wiatrów na gruncie: okrąg, kreski co 45°, strzałka północy i litery kierunków (zasłaniane przez bryłę)
   const Rc = R + 3;
+  const lift = site ? 0.08 : 0.02;
   const ringPts: THREE.Vector3[] = [];
   for (let i = 0; i <= 96; i++) {
     const t = (i / 96) * Math.PI * 2;
-    ringPts.push(new THREE.Vector3(Math.cos(t) * Rc, 0.02, Math.sin(t) * Rc));
+    const [x, z] = [Math.cos(t) * Rc, Math.sin(t) * Rc];
+    ringPts.push(new THREE.Vector3(x, gy(x, z) + lift, z));
   }
-  const compassMat = new THREE.LineBasicMaterial({ color: "#8a9692" });
+  const compassMat = new THREE.LineBasicMaterial({ color: site ? "#ffffff" : "#8a9692" });
   outer.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ringPts), compassMat));
   const ticks: THREE.Vector3[] = [];
   for (let i = 0; i < 8; i++) {
     const t = (i / 8) * Math.PI * 2;
     const [c, sn] = [Math.cos(t), Math.sin(t)];
     const len = i % 2 === 0 ? 0.9 : 0.45;
-    ticks.push(new THREE.Vector3(c * (Rc - len), 0.02, sn * (Rc - len)), new THREE.Vector3(c * (Rc + len), 0.02, sn * (Rc + len)));
+    for (const r of [Rc - len, Rc + len]) ticks.push(new THREE.Vector3(c * r, gy(c * r, sn * r) + lift, sn * r));
   }
   outer.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ticks), compassMat));
   const arrow = new THREE.Shape([new THREE.Vector2(0, -1.1), new THREE.Vector2(0.6, 0.5), new THREE.Vector2(0, 0.2), new THREE.Vector2(-0.6, 0.5)]);
   const north = new THREE.Mesh(new THREE.ShapeGeometry(arrow), new THREE.MeshBasicMaterial({ color: "#1f6f5c" }));
   north.rotation.x = -Math.PI / 2;
-  north.position.set(0, 0.03, -Rc - 0.2);
+  north.position.set(0, gy(0, -Rc) + lift + 0.02, -Rc - 0.2);
   outer.add(north);
   const dirs: [string, string, number, number, boolean][] = [
     ["N", "północ", 0, -1, true],
@@ -350,24 +381,30 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     const cv = document.createElement("canvas");
     cv.width = 256;
     cv.height = 160;
-    const g = cv.getContext("2d")!;
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillStyle = main ? "#1f6f5c" : "#3d4744";
-    g.font = "bold 96px system-ui, sans-serif";
-    g.fillText(letter, 128, 62);
-    g.font = "34px system-ui, sans-serif";
-    g.fillText(word, 128, 135);
+    const g2 = cv.getContext("2d")!;
+    g2.textAlign = "center";
+    g2.textBaseline = "middle";
+    if (site) {
+      g2.fillStyle = "rgba(255,255,255,0.85)";
+      g2.beginPath();
+      g2.roundRect(28, 8, 200, 148, 24);
+      g2.fill();
+    }
+    g2.fillStyle = main ? "#1f6f5c" : "#3d4744";
+    g2.font = "bold 96px system-ui, sans-serif";
+    g2.fillText(letter, 128, 62);
+    g2.font = "34px system-ui, sans-serif";
+    g2.fillText(word, 128, 135);
     const tex = new THREE.CanvasTexture(cv);
     tex.anisotropy = 4;
     const sprite = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
     sprite.rotation.x = -Math.PI / 2;
     const d = Rc + (dz < 0 ? 2.9 : 1.9);
-    sprite.position.set(dx * d, 0.04, dz * d);
+    sprite.position.set(dx * d, gy(dx * d, dz * d) + lift + 0.1, dz * d);
     outer.add(sprite);
   }
-  // obrys działki (osie świata, budynek na środku)
-  if (m.plot) {
+  // obrys działki bez danych z ewidencji (osie świata, budynek na środku)
+  if (m.plot && !site) {
     const [hx, hz] = [m.plot.width / 2, m.plot.depth / 2];
     const pts = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz], [-hx, -hz]].map(([x, z]) => new THREE.Vector3(x, 0.03, z));
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: "#5f6b66", dashSize: 0.8, gapSize: 0.5 }));
@@ -375,6 +412,64 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     outer.add(line);
   }
   return outer;
+}
+
+/** Teren z ortofotomapą i granica działki; przesunięte tak, żeby budynek był w (0, 0, 0). */
+function siteGroup(site: Site, pl: Placement, hb: number): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(-pl.x, -hb, -pl.z);
+  const t = site.terrain;
+  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const [x, z] of site.polygon) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  if (t) [x0, x1, z0, z1] = [t.x0, t.x0 + (t.nx - 1) * t.step, t.z0, t.z0 + (t.nz - 1) * t.step];
+  else [x0, x1, z0, z1] = [x0 - 25, x1 + 25, z0 - 25, z1 + 25];
+  const [wx, wz] = [x1 - x0, z1 - z0];
+  const geo = new THREE.PlaneGeometry(wx, wz, t ? t.nx - 1 : 1, t ? t.nz - 1 : 1);
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(x0 + wx / 2, 0, z0 + wz / 2);
+  if (t) {
+    const pos = geo.attributes.position;
+    for (let k = 0; k < pos.count; k++) pos.setY(k, t.h[k] ?? 0);
+    geo.computeVertexNormals();
+  }
+  const material = new THREE.MeshLambertMaterial({ color: "#dfe7d8" });
+  const ground = new THREE.Mesh(geo, material);
+  ground.receiveShadow = true;
+  g.add(ground);
+  // ortofotomapa (EPSG:2180, góra obrazu = północ)
+  const [cE, cN] = site.center;
+  const bbox = [cE + x0, cN - z1, cE + x1, cN - z0].map((v) => v.toFixed(2)).join(",");
+  const scale = 1024 / Math.max(wx, wz);
+  const url = `/api/site/orto?bbox=${bbox}&w=${Math.round(wx * scale)}&h=${Math.round(wz * scale)}`;
+  new THREE.TextureLoader().load(url, (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    material.map = tex;
+    material.color.set("#ffffff");
+    material.needsUpdate = true;
+  });
+  // granica działki – po terenie
+  const pts: THREE.Vector3[] = [];
+  const n = site.polygon.length;
+  for (let i = 0; i < n; i++) {
+    const [ax, az] = site.polygon[i];
+    const [bx, bz] = site.polygon[(i + 1) % n];
+    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
+    for (let k = 0; k < steps; k++) {
+      const [x, z] = [ax + ((bx - ax) * k) / steps, az + ((bz - az) * k) / steps];
+      pts.push(new THREE.Vector3(x, heightAt(t, x, z) + 0.12, z));
+    }
+  }
+  if (pts.length) pts.push(pts[0].clone());
+  g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: "#f97316" })));
+  // słupki graniczne
+  for (const [x, z] of site.polygon) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.8, 8), new THREE.MeshLambertMaterial({ color: "#f97316" }));
+    post.position.set(x, heightAt(t, x, z) + 0.4, z);
+    post.castShadow = true;
+    g.add(post);
+  }
+  return g;
 }
 
 function shortName(n: string) {

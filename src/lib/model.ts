@@ -1,5 +1,6 @@
 import type { Brief } from "./brief";
 import type { Massing } from "./massing";
+import type { Site } from "./site";
 
 /** Model budynku – wszystkie wielkości w jednostkach SI (m, m², m³, W/(m²K)). */
 
@@ -79,6 +80,8 @@ export interface Project {
   /** Brief z wywiadu z architektem i sama rozmowa. */
   brief?: Brief;
   chat?: { role: "user" | "assistant"; content: string }[];
+  /** Działka z ewidencji (granice i teren). */
+  site?: Site;
   /** Uzasadnienie zaproponowanej bryły. */
   designNotes?: string[];
 }

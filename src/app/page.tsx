@@ -11,7 +11,7 @@ import { applyExtraction } from "@/lib/apply-extraction";
 import { computeCosts } from "@/lib/costs";
 import { computeEnergy } from "@/lib/energy";
 import type { Extraction } from "@/lib/extraction-schema";
-import { emptyBrief, proposeMassing } from "@/lib/brief";
+import { emptyBrief, plotFromSite, proposeMassing } from "@/lib/brief";
 import { applyLayout, computeLayout, defaultMassing } from "@/lib/massing";
 import { Building, Project, exampleBuilding } from "@/lib/model";
 import { fmt, loadProjects, newProject, pln, saveProjects } from "@/lib/storage";
@@ -128,10 +128,16 @@ export default function Home() {
         <ArchitectPanel
           brief={current.brief ?? emptyBrief()}
           chat={current.chat ?? []}
+          site={current.site}
+          onSite={(s) => touch((p) => {
+            p.site = s;
+            p.brief = p.brief ?? emptyBrief();
+            if (s) Object.assign(p.brief.plot, plotFromSite(s, p.brief.plot.entranceSide));
+          })}
           onBrief={(x) => touch((p) => { p.brief = x; })}
           onChat={(c) => touch((p) => { p.chat = c; })}
           onDesign={() => {
-            const { massing, reasons } = proposeMassing(current.brief ?? emptyBrief());
+            const { massing, reasons } = proposeMassing(current.brief ?? emptyBrief(), current.site);
             touch((p) => { p.brief = p.brief ?? emptyBrief(); p.massing = massing; p.designNotes = reasons; p.building = applyLayout(p.building, computeLayout(massing)); });
             setTab("bryla");
           }}

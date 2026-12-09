@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { SitePicker } from "./SitePicker";
+import { Site, siteSummary } from "@/lib/site";
 import { Brief, BriefRoom, FURNITURE, FurnitureId, ROOM_TYPES, ROOM_TYPE_IDS, RoomType, defaultRooms, roomRequirement } from "@/lib/brief";
 import { fmt } from "@/lib/storage";
 import { Card, NumField, SelectField } from "./ui";
@@ -19,8 +21,10 @@ const SIDES = [
   { value: "W" as const, label: "Zachód" },
 ];
 
-export function ArchitectPanel({ brief, chat, onBrief, onChat, onDesign }: {
+export function ArchitectPanel({ brief, chat, site, onBrief, onChat, onSite, onDesign }: {
   brief: Brief;
+  site: Site | undefined;
+  onSite: (s: Site | undefined) => void;
   chat: ChatMessage[];
   onBrief: (b: Brief) => void;
   onChat: (c: ChatMessage[]) => void;
@@ -52,7 +56,7 @@ export function ArchitectPanel({ brief, chat, onBrief, onChat, onDesign }: {
       const res = await fetch("/api/architect", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ messages: next.slice(-40), brief, accessCode: code || undefined }),
+        body: JSON.stringify({ messages: next.slice(-40), brief, site: site ? siteSummary(site) : undefined, accessCode: code || undefined }),
       });
       const data = await res.json().catch(() => ({ error: `Błąd serwera (${res.status}).` }));
       if (!res.ok) {
@@ -105,7 +109,7 @@ export function ArchitectPanel({ brief, chat, onBrief, onChat, onDesign }: {
           </form>
         </Card>
 
-        <BriefEditor brief={brief} onBrief={onBrief} />
+        <BriefEditor brief={brief} onBrief={onBrief} site={site} onSite={onSite} />
       </div>
 
       <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${ready ? "border-accent bg-accent-soft" : "border-line bg-white"}`}>
@@ -120,7 +124,7 @@ export function ArchitectPanel({ brief, chat, onBrief, onChat, onDesign }: {
   );
 }
 
-function BriefEditor({ brief, onBrief }: { brief: Brief; onBrief: (b: Brief) => void }) {
+function BriefEditor({ brief, onBrief, site, onSite }: { brief: Brief; onBrief: (b: Brief) => void; site: Site | undefined; onSite: (s: Site | undefined) => void }) {
   const upd = (fn: (b: Brief) => void) => { const n = structuredClone(brief); fn(n); onBrief(n); };
   const h = brief.household, p = brief.plot, r = brief.rules, pr = brief.preferences;
   const totalMin = brief.rooms.reduce((a, x) => a + roomRequirement(x).minArea, 0);
@@ -137,6 +141,7 @@ function BriefEditor({ brief, onBrief }: { brief: Brief; onBrief: (b: Brief) => 
         </Section>
 
         <Section title="Działka">
+          <SitePicker site={site} onSite={onSite} />
           <NumField label="Szerokość (front)" unit="m" value={p.width} onChange={(v) => upd((b) => { b.plot.width = v; })} hint="0 = nieznana" />
           <NumField label="Głębokość" unit="m" value={p.depth} onChange={(v) => upd((b) => { b.plot.depth = v; })} />
           <SelectField label="Wjazd od" value={p.entranceSide} onChange={(v) => upd((b) => { b.plot.entranceSide = v; })} options={SIDES} />

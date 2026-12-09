@@ -6,6 +6,7 @@
  * na południe, więc dziedziniec i ogród są od południa.
  */
 import { Building, RoofType, round } from "./model";
+import type { Placement, Site } from "./site";
 
 export type ShapeId = "prostokat" | "L" | "T" | "U";
 export type StoreyMode = "parterowy" | "poddasze" | "pietrowy";
@@ -44,6 +45,10 @@ export interface Massing {
   stairsWidth?: number;
   /** Wymiary działki w osiach świata: width – wschód–zachód, depth – północ–południe. */
   plot?: { width: number; depth: number };
+  /** Rzeczywista działka z ewidencji (granice i teren). */
+  site?: Site;
+  /** Położenie budynku na działce (środek bryły w układzie działki, obrót w stopniach). */
+  placement?: Placement;
 }
 
 /** Pomieszczenie programu funkcjonalnego (np. z wywiadu) z wymaganiami wynikającymi z mebli. */
