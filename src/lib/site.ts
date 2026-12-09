@@ -265,13 +265,19 @@ export function bestPlacement(layout: Layout, site: Site, rot: number, entrance:
   for (const [x, z] of site.polygon) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   const span = Math.max(x1 - x0, z1 - z0);
   const step = Math.max(0.5, span / 60);
+  const frontMax = Math.max(...site.polygon.map(([px, pz]) => px * ex + pz * ez));
+  const setback = layout.massing.frontSetback ?? 0;
   let best: { p: Placement; c: number; score: number } | null = null;
   for (let x = x0; x <= x1; x += step) for (let z = z0; z <= z1; z += step) {
     const p = { x: round2(x), z: round2(z), rot };
-    const c = boundaryClearance(footprintOnSite(layout, p), site.polygon);
+    const fp = footprintOnSite(layout, p);
+    const c = boundaryClearance(fp, site.polygon);
+    // odsunięcie od granicy od strony wjazdu (parking przed domem, linia zabudowy)
+    const front = entrance ? frontMax - Math.max(...fp.flat().map(([px, pz]) => px * ex + pz * ez)) : Infinity;
+    const okFront = front >= setback - 0.05;
     // ponad 6 m od granic – lepiej (linia zabudowy, dojazd), potem jak najbliżej wjazdu
     const tier = c >= 6 ? 2 : c >= SITE_SETBACK ? 1 : 0;
-    const score = tier * 1e6 + (tier > 0 ? (x * ex + z * ez) * 10 - Math.hypot(x, z) * 0.1 : c * 100);
+    const score = (okFront ? 1e7 : -front * 1e3) + tier * 1e6 + (tier > 0 ? (x * ex + z * ez) * 10 - Math.hypot(x, z) * 0.1 : c * 100);
     if (!best || score > best.score) best = { p, c, score };
   }
   return best ? { placement: best.p, clearance: round2(best.c) } : { placement: { x: 0, z: 0, rot }, clearance: -1 };
@@ -288,7 +294,7 @@ export function siteWarnings(layout: Layout, site: Site): string[] {
   if (t) {
     const hs = footprintOnSite(layout).flat().map(([x, z]) => heightAt(t, x, z));
     const d = Math.max(...hs) - Math.min(...hs);
-    if (d > 1.5) out.push(`Pod budynkiem teren opada o ${fmt(d)} m – warto rozważyć dom na skarpie z częściowym podpiwniczeniem.`);
+    if (d > 1.5 && !layout.massing.lower) out.push(`Pod budynkiem teren opada o ${fmt(d)} m – warto dodać użytkową kondygnację w stoku (Położenie na działce).`);
     else if (d > 0.6) out.push(`Pod budynkiem teren opada o ${fmt(d)} m – wyższa podmurówka od niższej strony.`);
   }
   return out;

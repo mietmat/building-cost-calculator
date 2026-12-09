@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { RoomKind, Side } from "./massing";
 import { Site, bestPlacement, extentsAt, parcelAlignment, parcelLabel, siteSlope } from "./site";
+import { downhillSide } from "./grading";
 import { rulesFromContext } from "./neighbors";
 import { Massing, ProgramRoom, computeLayout, normalizeMassing } from "./massing";
 import { round } from "./model";
@@ -157,6 +158,7 @@ export const briefSchema = z.object({
     garage: z.number().int().describe("Liczba stanowisk w garażu w bryle: 0, 1 albo 2"),
     terrace: z.enum(["brak", "otwarty", "zadaszony"]).describe("Taras przy salonie od strony ogrodu/widoku"),
     fireplace: z.boolean().describe("Kominek w salonie (z kominem)"),
+    parking: z.number().int().describe("Miejsca parkingowe przed domem (na utwardzonym placu), 0–4"),
     style: z.enum(["klasyczny", "gorski"]).describe("Styl: klasyczny albo górski (stromy dach z naczółkami, szeroki okap, drewno i kamień, przeszklone szczyty z balkonami)"),
     budget: z.enum(["ekonomiczny", "sredni", "wysoki"]),
   }),
@@ -201,7 +203,7 @@ export function defaultRooms(h: Brief["household"], prefs: Brief["preferences"])
 export function emptyBrief(): Brief {
   const household = { adults: 2, children: 2, guestsOften: false, reducedMobility: false, workFromHome: 0 };
   const preferences: Brief["preferences"] = {
-    storeys: "dowolnie", shape: "dowolny", bigWindows: false, stairs: "zwykle", highCeilings: false, openKitchen: true, garage: 0, terrace: "otwarty", fireplace: false, style: "klasyczny", budget: "sredni",
+    storeys: "dowolnie", shape: "dowolny", bigWindows: false, stairs: "zwykle", highCeilings: false, openKitchen: true, garage: 0, terrace: "otwarty", fireplace: false, parking: 2, style: "klasyczny", budget: "sredni",
   };
   return {
     household,
@@ -407,6 +409,9 @@ export function proposeMassing(b: Brief, site?: Site): Proposal {
     terrace,
     fireplace: !!b.preferences.fireplace,
     style: gorski ? "gorski" : "klasyczny",
+    parking: Math.max(0, Math.min(4, Math.round(b.preferences.parking ?? 2))),
+    // parking przed domem: 1,2 m dojścia + 5,5 m stanowiska + ok. 1,5 m do granicy
+    frontSetback: (b.preferences.parking ?? 2) > 0 ? 8.5 : 6,
   });
   if (shape === "L" || shape === "U" || shape === "T") {
     // dopasuj powierzchnię skrzydeł do potrzeb
@@ -453,6 +458,18 @@ export function proposeMassing(b: Brief, site?: Site): Proposal {
     const l = computeLayout(m);
     const best = bestPlacement(l, site, (align * 180) / Math.PI, b.plot.entranceSide);
     m = { ...m, site, placement: best.placement };
+    if ((m.parking ?? 0) > 0) reasons.push(`Przed wejściem parking na ${m.parking} ${m.parking === 1 ? "samochód" : "samochody"}; dom odsunięty min. ${String(m.frontSetback).replace(".", ",")} m od granicy od strony wjazdu.`);
+    // dom na stoku: użytkowa kondygnacja pod parterem od niższej strony
+    const dh = downhillSide(computeLayout(m));
+    if (dh && dh.depth >= 1.6 && b.rules.maxStoreys !== 1) {
+      const toLower = dh.side === "N" && (m.garage ?? 0) > 0;
+      m = { ...m, lower: { side: dh.side, garage: toLower } };
+      const names: Record<Side, string> = { N: "wejścia", S: "ogrodu", E: "boku (wschód bryły)", W: "boku (zachód bryły)" };
+      reasons.push(`Dom na stoku: teren opada o ok. ${String(Math.round(dh.depth * 10) / 10).replace(".", ",")} m od strony ${names[dh.side]} – pod parterem użytkowa kondygnacja w stoku (sala rekreacyjna, pokój gościnny, łazienka, kotłownia, pralnia, magazyn) z oknami na dół stoku${toLower ? " i garażem z wjazdem od dołu" : ""}.`);
+      // po zmianie bryły (garaż w dół) ustaw jeszcze raz
+      const again = bestPlacement(computeLayout(m), site, (align * 180) / Math.PI, b.plot.entranceSide);
+      m = { ...m, placement: again.placement };
+    }
     if (best.clearance >= SETBACK) reasons.push(`Budynek ustawiony bliżej wjazdu (krótszy podjazd, większy ogród), ${String(Math.round(best.clearance * 10) / 10).replace(".", ",")} m od najbliższej granicy.`);
     else reasons.push(`Uwaga: na tej działce bryła nie mieści się 4 m od granic (najmniej ${String(Math.max(0, Math.round(best.clearance * 10) / 10)).replace(".", ",")} m). Rozważ piętro, inny kształt albo mniejszy program.`);
   } else if (plotEW > 0 && plotNS > 0) {

@@ -172,6 +172,7 @@ function BriefEditor({ brief, onBrief, site, onSite }: { brief: Brief; onBrief: 
           <SelectField label="Budżet" value={pr.budget} onChange={(v) => upd((b) => { b.preferences.budget = v; })}
             options={[{ value: "ekonomiczny", label: "Ekonomiczny" }, { value: "sredni", label: "Średni" }, { value: "wysoki", label: "Wysoki" }]} />
           <Check label="Duże przeszklenia na widok" value={pr.bigWindows} onChange={(v) => upd((b) => { b.preferences.bigWindows = v; })} />
+          <NumField label="Miejsca parkingowe przed domem" step={1} value={pr.parking ?? 2} onChange={(v) => upd((b) => { b.preferences.parking = Math.max(0, Math.min(4, Math.round(v))); })} />
           <SelectField label="Styl" value={pr.style ?? "klasyczny"} onChange={(v) => upd((b) => { b.preferences.style = v; })}
             options={[{ value: "klasyczny" as const, label: "Klasyczny" }, { value: "gorski" as const, label: "Górski (drewno, kamień, stromy dach)" }]} />
           <Check label="Kominek w salonie" value={!!pr.fireplace} onChange={(v) => upd((b) => { b.preferences.fireplace = v; })} />

@@ -1,3 +1,4 @@
+import { computeGrading } from "./grading";
 /**
  * Bryła budynku i propozycja układu pomieszczeń.
  *
@@ -55,6 +56,12 @@ export interface Massing {
   fireplace?: boolean;
   /** Styl architektoniczny: górski – stromy dach z naczółkami, duży okap z widocznymi krokwiami, drewniane szczyty z przeszkleniem i balkonem, kamień. */
   style?: Style;
+  /** Użytkowa kondygnacja w stoku pod parterem: odsłonięta ściana (strona w układzie bryły) i czy jest w niej garaż. */
+  lower?: { side: Side; garage: boolean };
+  /** Miejsca parkingowe przed wejściem (utwardzony plac). */
+  parking?: number;
+  /** Minimalna odległość budynku od granicy od strony wjazdu [m] (miejsce na parking, linia zabudowy). */
+  frontSetback?: number;
 }
 
 export type Style = "klasyczny" | "gorski";
@@ -82,6 +89,7 @@ export interface Rect { x0: number; z0: number; x1: number; z1: number }
 
 /** Garaż dostawiony do wschodniego szczytu skrzydła głównego, od strony wejścia. */
 export function garageRect(m: Massing): Rect | null {
+  if (m.lower?.garage) return null; // garaż w kondygnacji dolnej
   const gw = garageWidth(m.garage ?? 0);
   if (!gw) return null;
   return { x0: m.width, z0: 0, x1: m.width + gw, z1: Math.min(GARAGE_DEPTH, m.shape === "prostokat" ? m.depth : Math.max(m.barDepth, GARAGE_DEPTH)) };
@@ -285,7 +293,7 @@ function customProgram(m: Massing, floor: number, prog: ProgramRoom[]): RoomSpec
   if (list.some((r) => r.kind === "nocna") && !list.some((r) => r.kind === "sanitarna")) list.push(S("Łazienka", "sanitarna", 6, { minArea: 4 }));
   if (floor === 0 && !list.some((r) => r.kind === "sanitarna")) list.push(S("WC", "sanitarna", 2.5, { minArea: 2 }));
   list.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
-  if (two) list.unshift(S(m.stairsWidth && m.stairsWidth > 3.2 ? "Schody reprezentacyjne" : "Schody", "komunikacja", 0, { fixedWidth: m.stairsWidth ?? STAIRS_WIDTH }));
+  if (two || m.lower) list.unshift(S(m.stairsWidth && m.stairsWidth > 3.2 ? "Schody reprezentacyjne" : "Schody", "komunikacja", 0, { fixedWidth: m.stairsWidth ?? STAIRS_WIDTH }));
   return list;
 }
 
@@ -294,6 +302,7 @@ function program(m: Massing, floor: number): RoomSpec[] {
   const stairs = S("Schody", "komunikacja", 0, { fixedWidth: m.stairsWidth ?? STAIRS_WIDTH });
   if (m.storeyMode === "parterowy") {
     return [
+      ...(m.lower ? [stairs] : []),
       S("Wiatrołap", "komunikacja", 5),
       S("WC", "sanitarna", 2.5),
       P("Salon", "dzienna", 26, { minArea: 16 }),
@@ -399,6 +408,8 @@ export interface Layout {
   massing: Massing;
   wings: Wing[];
   floors: FloorPlan[];
+  /** Kondygnacja w stoku pod parterem (index -1). */
+  lower?: FloorPlan;
   terrace: Terrace | null;
   metrics: MassingMetrics;
   warnings: string[];
@@ -725,10 +736,8 @@ export function computeLayout(input: Massing): Layout {
   const segsS = bands.flatMap((b) => b.segs.filter((s) => s.side === "S"));
   const area = (ss: Segment[]) => ss.reduce((a, s) => a + (s.l1 - s.l0) * (s.c1 - s.c0), 0);
 
-  const floors: FloorPlan[] = [];
-  for (let f = 0; f < nFloors; f++) {
-    const isAttic = attic && f === 1;
-    let specs = program(m, f);
+  const makeFloor = (f: number, specs0: RoomSpec[], isAttic: boolean, name: string): { floor: FloorPlan; specs: RoomSpec[] } => {
+    let specs = specs0;
     const stairsArea = specs.some((s) => s.fixedWidth) ? (m.stairsWidth ?? STAIRS_WIDTH) * ((segsS[0] ?? segsP[0]).c1 - (segsS[0] ?? segsP[0]).c0) : 0;
     specs = balance(specs, area(segsP), Math.max(0, area(segsS) - (segsS.length ? stairsArea : 0)));
     if (!segsS.length) specs.forEach((s) => (s.side = "P"));
@@ -750,14 +759,51 @@ export function computeLayout(input: Massing): Layout {
     bands.forEach((b, wi) => b.halls.forEach((h, hi) => {
       rooms.push(makeRoom(m, ws, f, isAttic, `${f}-h${wi}-${hi}`, "Hol", "komunikacja", false, wi, rectOf(ws[wi].axis, h.l0, h.l1, h.c0, h.c1)));
     }));
-    floors.push({
-      index: f,
-      name: f === 0 ? "Parter" : isAttic ? "Poddasze" : "Piętro",
-      y: floorY(m, f),
-      attic: isAttic,
-      rooms,
-    });
-    checkFloor(m, ws, floors[f], specs, warnings);
+    return { floor: { index: f, name, y: floorY(m, f), attic: isAttic, rooms }, specs };
+  };
+  const floors: FloorPlan[] = [];
+  for (let f = 0; f < nFloors; f++) {
+    const isAttic = attic && f === 1;
+    const { floor, specs } = makeFloor(f, program(m, f), isAttic, f === 0 ? "Parter" : isAttic ? "Poddasze" : "Piętro");
+    floors.push(floor);
+    checkFloor(m, ws, floor, specs, warnings);
+  }
+
+  // kondygnacja w stoku: pokoje z oknami od odsłoniętej strony, techniczne i magazyny od strony skarpy
+  let lower: FloorPlan | undefined;
+  if (m.lower) {
+    const exp = m.lower.side;
+    const touches = (ss: Segment[]) => ss.reduce((a, s) => {
+      const r = rectOf(s.axis, s.l0, s.l1, s.c0, s.c1);
+      const w = ws[s.wing];
+      const on = exp === "N" ? Math.abs(r.z0 - w.z0) < 0.01 : exp === "S" ? Math.abs(r.z1 - w.z1) < 0.01 : exp === "W" ? Math.abs(r.x0 - w.x0) < 0.01 : Math.abs(r.x1 - w.x1) < 0.01;
+      return a + (on ? (s.l1 - s.l0) * (s.c1 - s.c0) : 0);
+    }, 0);
+    const light: "P" | "S" = segsS.length && touches(segsS) > touches(segsP) ? "S" : "P";
+    const dark: "P" | "S" = segsS.length ? (light === "P" ? "S" : "P") : "P";
+    const sp = (side: "P" | "S") => (name: string, kind: RoomKind, target: number, extra: Partial<RoomSpec> = {}): RoomSpec =>
+      ({ name, kind, target, side, habitable: kind === "dzienna" || kind === "nocna", ...extra });
+    const L = sp(light), Dk = sp(dark);
+    const spaces = m.lower.garage ? Math.max(1, m.garage || 1) : 0;
+    const garageName = `Garaż (${spaces} ${spaces === 1 ? "stanowisko" : "stanowiska"})`;
+    const specs0: RoomSpec[] = [
+      S("Schody", "komunikacja", 0, { fixedWidth: m.stairsWidth ?? STAIRS_WIDTH }),
+      ...(spaces ? [L(garageName, "techniczna", spaces * 19, { habitable: false, minArea: spaces * 15, minWidth: spaces >= 2 ? 5.6 : 3.2 })] : []),
+      L("Sala rekreacyjna", "dzienna", 22, { flexible: true, minArea: 12 }),
+      L("Pokój gościnny", "nocna", 12, { flexible: true, minArea: 8 }),
+      Dk("Łazienka", "sanitarna", 4.5, { minArea: 3 }),
+      Dk("Kotłownia / pom. techniczne", "techniczna", 8),
+      Dk("Pralnia i suszarnia", "techniczna", 6),
+      Dk("Magazyn", "techniczna", 8, { flexible: true }),
+    ];
+    const { floor, specs } = makeFloor(-1, specs0, false, "Kondygnacja w stoku");
+    for (const r of floor.rooms) {
+      r.windows = r.windows.filter((w) => w.side === exp);
+      if (r.name === garageName) { r.unheated = true; r.windows = []; r.habitable = false; }
+      if (r.habitable && !r.windows.length) warnings.push(`Kondygnacja w stoku: ${r.name} bez okna – od tej strony jest skarpa.`);
+    }
+    checkFloor(m, ws, floor, specs, warnings);
+    lower = floor;
   }
 
   const g = garageRect(m);
@@ -781,9 +827,9 @@ export function computeLayout(input: Massing): Layout {
 
   const terrace = terraceRect(m, ws, floors[0].rooms);
   if (m.terrace && !terrace) warnings.push("Taras: strefa dzienna nie ma ściany od strony ogrodu – taras pominięty.");
-  const metrics = computeMetrics(m, ws, floors);
+  const metrics = computeMetrics(m, ws, lower ? [...floors, lower] : floors);
   metrics.terraceArea = terrace ? round((terrace.x1 - terrace.x0) * (terrace.z1 - terrace.z0), 1) : 0;
-  return { massing: m, wings: ws, floors, terrace, metrics, warnings };
+  return { massing: m, wings: ws, floors, lower, terrace, metrics, warnings };
 }
 
 function makeRoom(m: Massing, ws: Wing[], floor: number, isAttic: boolean, id: string, name: string, kind: RoomKind,
@@ -959,7 +1005,8 @@ function computeMetrics(m: Massing, ws: Wing[], floors: FloorPlan[]): MassingMet
   // okna w ścianach + okna dachowe na poddaszu (1/8 powierzchni pokoi)
   const wallWindows = all.reduce((a, r) => a + r.windows.reduce((s, w) => s + w.width * w.height, 0), 0);
   const roofWindows = floors.filter((f) => f.attic).flatMap((f) => f.rooms).filter((r) => r.habitable).reduce((a, r) => a + r.area / 8, 0);
-  const wallArea = perimeter * top + gables;
+  // ściany kondygnacji w stoku: odsłonięta część (ok. 60%) jak ściana zewnętrzna
+  const wallArea = perimeter * top + gables + (m.lower ? perimeter * m.storeyHeight * 0.6 : 0);
   return {
     footprint: round(footprint, 1),
     perimeter: round(perimeter, 1),
@@ -972,7 +1019,7 @@ function computeMetrics(m: Massing, ws: Wing[], floors: FloorPlan[]): MassingMet
     volume: round(volume, 0),
     windowArea: round(wallWindows + roofWindows, 1),
     compactness: round((wallArea + roofArea + footprint) / Math.max(1, volume), 2),
-    garageArea: floors[0].rooms.filter((r) => r.unheated).reduce((a, r) => a + r.area, 0),
+    garageArea: floors.flatMap((f) => f.rooms).filter((r) => r.unheated).reduce((a, r) => a + r.area, 0),
     terraceArea: 0,
     totalWidth: round(m.width + garageWidth(m.garage ?? 0), 2),
     totalDepth: round(m.depth, 2),
@@ -985,7 +1032,8 @@ export function applyLayout(b: Building, layout: Layout): Building {
   const { metrics: x, massing: m } = layout;
   out.footprintArea = x.footprint;
   out.perimeter = x.perimeter;
-  out.storeys = m.storeyMode === "parterowy" ? 1 : 2;
+  out.storeys = (m.storeyMode === "parterowy" ? 1 : 2) + (layout.lower ? 1 : 0);
+  out.lowerArea = layout.lower ? x.footprint : 0;
   out.storeyHeight = m.storeyHeight;
   out.roofType = m.roofType;
   out.usableArea = x.usable;
@@ -999,7 +1047,7 @@ export function applyLayout(b: Building, layout: Layout): Building {
   out.terraceArea = x.terraceArea;
   out.terraceCovered = !!layout.terrace?.covered;
   // z układu pomieszczeń
-  const rooms = layout.floors.flatMap((f) => f.rooms);
+  const rooms = [...layout.floors, ...(layout.lower ? [layout.lower] : [])].flatMap((f) => f.rooms);
   out.bathrooms = Math.max(1, rooms.filter((r) => r.kind === "sanitarna").length);
   const furn = (re: RegExp) => (m.program ?? []).flatMap((p) => p.furniture).filter((f) => re.test(f));
   const runOf = (label: string) => parseFloat(label.match(/(\d+(?:[.,]\d+)?)\s*(m|cm)\b/)?.[1]?.replace(",", ".") ?? "0") * (/\bcm\b/.test(label) ? 0.01 : 1);
@@ -1009,6 +1057,10 @@ export function applyLayout(b: Building, layout: Layout): Building {
   const wardrobes = furn(/^Szafa/).reduce((a, f) => a + (runOf(f) || 1.5), 0);
   out.wardrobeRun = round(wardrobes > 0 ? wardrobes : bedrooms * 2 + 1.5, 1);
   out.fireplace = !!m.fireplace;
+  const gr = computeGrading(layout);
+  out.cutVolume = gr?.cut ?? 0;
+  out.fillVolume = gr?.fill ?? 0;
+  out.pavedArea = gr?.paved;
   if (m.site) {
     out.plotArea = m.site.area;
     out.plotPerimeter = round(m.site.polygon.reduce((a, p, i) => { const q = m.site!.polygon[(i + 1) % m.site!.polygon.length]; return a + Math.hypot(q[0] - p[0], q[1] - p[1]); }, 0), 0);

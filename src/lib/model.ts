@@ -74,6 +74,12 @@ export interface Building {
   /** Działka: powierzchnia [m²] i obwód (ogrodzenie) [m]. */
   plotArea?: number;
   plotPerimeter?: number;
+  /** Kondygnacja w stoku (użytkowe podpiwniczenie) – powierzchnia zabudowy [m²]. */
+  lowerArea?: number;
+  /** Niwelacja terenu: wykop i nasyp [m³], utwardzenia (parking, podjazd, opaska) [m²]. */
+  cutVolume?: number;
+  fillVolume?: number;
+  pavedArea?: number;
 }
 
 export interface Project {

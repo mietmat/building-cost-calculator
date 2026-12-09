@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Layout, Massing, SHAPES, STOREY_MODES, ShapeId, computeLayout, normalizeMassing, shapePreset } from "@/lib/massing";
 import { fmt } from "@/lib/storage";
 import { bestPlacement, coverage, parcelLabel, siteWarnings } from "@/lib/site";
+import { computeGrading, downhillSide } from "@/lib/grading";
 import { Card, NumField, SelectField } from "./ui";
 import type { ViewMode } from "./MassingViewer";
 import { KIND_COLORS, KIND_LABELS } from "./MassingViewer";
@@ -20,7 +21,9 @@ export function MassingPanel({ massing, applied, notes, onChange, onBackToBrief 
   const m = layout.massing;
   const [view, setView] = useState<ViewMode>("bryla");
   const set = (patch: Partial<Massing>) => onChange(normalizeMassing({ ...m, ...patch }));
-  const viewValid = view === "bryla" || view < layout.floors.length;
+  const viewValid = view === "bryla" || view < layout.floors.length || (view === -1 && !!layout.lower);
+  const grading = useMemo(() => computeGrading(layout), [layout]);
+  const allFloors = layout.lower ? [layout.lower, ...layout.floors] : layout.floors;
   const v: ViewMode = viewValid ? view : "bryla";
 
   return (
@@ -116,10 +119,10 @@ export function MassingPanel({ massing, applied, notes, onChange, onBackToBrief 
         title="Podgląd 3D"
         aside={
           <div className="flex gap-1 rounded-lg border border-line bg-white p-1 text-sm" role="tablist">
-            {(["bryla", ...layout.floors.map((f) => f.index)] as ViewMode[]).map((x) => (
+            {(["bryla", ...allFloors.map((f) => f.index)] as ViewMode[]).map((x) => (
               <button key={String(x)} role="tab" aria-selected={v === x} onClick={() => setView(x)}
                 className={`rounded-md px-3 py-1 ${v === x ? "bg-accent text-white" : "text-muted hover:text-ink"}`}>
-                {x === "bryla" ? "Bryła" : `Rzut: ${layout.floors[x].name.toLowerCase()}`}
+                {x === "bryla" ? "Bryła" : `Rzut: ${(x === -1 ? layout.lower! : layout.floors[x]).name.toLowerCase()}`}
               </button>
             ))}
           </div>
@@ -158,13 +161,37 @@ export function MassingPanel({ massing, applied, notes, onChange, onBackToBrief 
               }}>Ustaw automatycznie</button>
               <span className="text-xs text-muted">Zabudowa {String(coverage(layout, m.site)).replace(".", ",")}% działki ({m.site.area} m²)</span>
             </div>
+            <NumField label="Odległość od granicy od wjazdu" unit="m" step={0.5} value={m.frontSetback ?? 0}
+              onChange={(x) => {
+                const next = normalizeMassing({ ...m, frontSetback: Math.max(0, x) });
+                const entrance = ({ S: "N", N: "S", E: "W", W: "E" } as const)[m.gardenFacing ?? "S"];
+                onChange({ ...next, placement: bestPlacement(computeLayout(next), m.site!, m.placement?.rot ?? 0, entrance).placement });
+              }} hint="Min. – np. miejsce na parking przed domem; dom przestawi się sam" />
+            <SelectField label="Parking przed domem" value={m.parking ?? 0} onChange={(x) => set({ parking: x })}
+              options={[0, 1, 2, 3, 4].map((n) => ({ value: n, label: n === 0 ? "Bez parkingu" : `${n} ${n === 1 ? "miejsce" : "miejsca"}` }))} />
+            <SelectField label="Kondygnacja w stoku" value={m.lower ? m.lower.side : "brak"}
+              onChange={(x) => set({ lower: x === "brak" ? undefined : { side: x, garage: m.lower?.garage ?? false } })}
+              options={[{ value: "brak" as const, label: "Brak (bez podpiwniczenia)" }, { value: "S" as const, label: "Okna od ogrodu" }, { value: "N" as const, label: "Okna od wejścia" }, { value: "W" as const, label: "Okna od boku (lewy)" }, { value: "E" as const, label: "Okna od boku (prawy)" }]} />
+            {m.lower ? (
+              <SelectField label="Garaż" value={m.lower.garage ? "dol" : "parter"} onChange={(x) => set({ lower: { ...m.lower!, garage: x === "dol" }, garage: x === "dol" && !m.garage ? 1 : m.garage })}
+                options={[{ value: "parter" as const, label: "Przy parterze / bez" }, { value: "dol" as const, label: "W kondygnacji w stoku" }]} />
+            ) : (() => {
+              const dh = downhillSide(layout);
+              return dh && dh.depth >= 1.2 ? <p className="self-end text-xs text-muted">Teren opada o {fmt(dh.depth, 1)} m – można dodać użytkową kondygnację w stoku.</p> : null;
+            })()}
           </div>
+          {grading && (
+            <p className="mt-3 text-xs text-muted">
+              Niwelacja terenu: wykop ok. <b>{fmt(grading.cut, 0)} m³</b>, nasyp ok. <b>{fmt(grading.fill, 0)} m³</b> (skarpy 1:1,5), utwardzenia {fmt(grading.paved, 0)} m²
+              {grading.drivewaySlope > 0 ? `, spadek podjazdu ${grading.drivewaySlope}%` : ""}. Ilości trafiają do kosztorysu.
+            </p>
+          )}
         </Card>
       )}
       <Metrics layout={layout} />
-      {m.site && siteWarnings(layout, m.site).length > 0 && (
+      {m.site && [...siteWarnings(layout, m.site), ...(grading?.warnings ?? [])].length > 0 && (
         <Card title="Działka">
-          <ul className="list-disc space-y-1 pl-5 text-sm text-warn">{siteWarnings(layout, m.site).map((w, i) => <li key={i}>{w}</li>)}</ul>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-warn">{[...siteWarnings(layout, m.site), ...(grading?.warnings ?? [])].map((w, i) => <li key={i}>{w}</li>)}</ul>
         </Card>
       )}
       {layout.warnings.length > 0 && (
@@ -208,7 +235,7 @@ function Rooms({ layout }: { layout: Layout }) {
   return (
     <Card title="Zestawienie pomieszczeń">
       <div className="grid gap-6 lg:grid-cols-2">
-        {layout.floors.map((f) => {
+        {(layout.lower ? [layout.lower, ...layout.floors] : layout.floors).map((f) => {
           const sum = f.rooms.filter((r) => !r.unheated).reduce((a, r) => a + r.counted, 0);
           const prog = layout.massing.program;
           const rooms = [...f.rooms].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind));

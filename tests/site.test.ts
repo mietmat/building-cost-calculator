@@ -83,3 +83,52 @@ it("WGS84 → PL-1992 zgodne z ULDK (cm)", () => {
   expect(Math.abs(e - 554468.232750532)).toBeLessThan(0.05);
   expect(Math.abs(n - 250164.770337305)).toBeLessThan(0.05);
 });
+
+import { computeGrading } from "@/lib/grading";
+import { applyLayout } from "@/lib/massing";
+import { exampleBuilding } from "@/lib/model";
+import { computeCosts } from "@/lib/costs";
+describe("dom na stoku", () => {
+  it("dodaje użytkową kondygnację w stoku od niższej strony, z oknami tylko tam", () => {
+    const b = emptyBrief();
+    b.plot.entranceSide = "N";
+    const { massing, reasons } = proposeMassing(b, site(0, 0.2));
+    expect(massing.lower?.side).toBe("S"); // ogród na południe, teren opada na południe
+    const l = computeLayout(massing);
+    expect(l.lower?.rooms.some((r) => r.name === "Sala rekreacyjna")).toBe(true);
+    expect(l.lower!.rooms.flatMap((r) => r.windows).every((w) => w.side === "S")).toBe(true);
+    expect(reasons.join(" ")).toMatch(/kondygnacja w stoku/);
+    const bld = applyLayout(exampleBuilding(), l);
+    expect(bld.lowerArea).toBeGreaterThan(50);
+    expect(bld.cutVolume).toBeGreaterThan(50);
+    const ids = computeCosts(bld, {}, 8).items.filter((i) => i.net > 0).map((i) => i.id);
+    expect(ids).toContain("kondygnacja_dolna");
+    expect(ids).toContain("wykop");
+  });
+
+  it("parking przed domem: odsunięcie od wjazdu i nasyp na płaskim tylko symbolicznie", () => {
+    const b = emptyBrief();
+    b.plot.entranceSide = "N";
+    b.preferences.parking = 2;
+    const { massing } = proposeMassing(b, site(0, 0));
+    expect(massing.lower).toBeUndefined();
+    const l = computeLayout(massing);
+    // północny skraj domu co najmniej 8,5 m od północnej granicy (z = -25)
+    const north = Math.min(...footprintOnSite(l).flat().map(([, z]) => z));
+    expect(north - -25).toBeGreaterThanOrEqual(8.4);
+    const g = computeGrading(l)!;
+    expect(g.pads.some((p) => p.kind === "parking")).toBe(true);
+    expect(g.fill + g.cut).toBeLessThan(60);
+  });
+
+  it("garaż w stoku, gdy teren opada w stronę wjazdu", () => {
+    const b = emptyBrief();
+    b.plot.entranceSide = "S"; // wjazd od dołu stoku
+    b.preferences.garage = 1;
+    const { massing } = proposeMassing(b, site(0, 0.2));
+    expect(massing.lower).toEqual({ side: "N", garage: true });
+    const l = computeLayout(massing);
+    expect(l.lower!.rooms.some((r) => r.name.startsWith("Garaż") && r.unheated)).toBe(true);
+    expect(l.metrics.garageArea).toBeGreaterThan(14);
+  });
+});

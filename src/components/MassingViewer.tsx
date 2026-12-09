@@ -5,6 +5,8 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { Placement, Site, buildingRotation, footprintOnSite, heightAt, rotY } from "@/lib/site";
 import type { NeighborBuilding } from "@/lib/neighbors";
+import { Grading, computeGrading } from "@/lib/grading";
+import type { FloorPlan } from "@/lib/massing";
 import { Layout, PARTITION, RoomKind, Side, WALL, Wing, exteriorSides, garageRect, gardenSide, overhangOf, wallTop } from "@/lib/massing";
 import { Item, ItemKind, planInterior } from "@/lib/interior";
 
@@ -42,6 +44,7 @@ export default function MassingViewer({ layout, view }: { layout: Layout; view: 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
+    renderer.localClippingEnabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     el.appendChild(renderer.domElement);
     const labels = new CSS2DRenderer();
@@ -132,10 +135,10 @@ export default function MassingViewer({ layout, view }: { layout: Layout; view: 
       const size = Math.max(W, D, H * 1.5) * (layout.massing.site ? 1.6 : 1.15) + 2;
       if (view === "bryla") c.camera.position.set(size * 0.95, H * 0.7 + size * 0.55, size * 1.25);
       else {
-        const y = typeof view === "number" ? layout.floors[view]?.y ?? 0 : 0;
+        const y = typeof view === "number" ? floorAt(layout, view)?.y ?? 0 : 0;
         c.camera.position.set(size * 0.25, y + size * 1.35, size * 0.75);
       }
-      c.controls.target.set(0, view === "bryla" ? H * 0.35 : (typeof view === "number" ? layout.floors[view]?.y ?? 0 : 0), 0);
+      c.controls.target.set(0, view === "bryla" ? H * 0.35 : (typeof view === "number" ? floorAt(layout, view)?.y ?? 0 : 0), 0);
       c.controls.update();
     }
   }, [layout, view]);
@@ -173,6 +176,9 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     timber: new THREE.MeshLambertMaterial({ color: "#a86f3c" }),
     stone: new THREE.MeshLambertMaterial({ map: stoneTex(), color: "#ffffff" }),
     concrete: new THREE.MeshLambertMaterial({ color: "#b3b1aa" }),
+    lowerWall: new THREE.MeshLambertMaterial({ color: gorski ? "#b3b1aa" : "#e9e5dc" }),
+    paving: new THREE.MeshLambertMaterial({ map: pavingTex(), color: "#ffffff" }),
+    stripe: new THREE.MeshLambertMaterial({ color: "#f4f4f0" }),
     flatRoof: new THREE.MeshLambertMaterial({ color: gorski ? "#4f443c" : "#8f9590" }),
     glass: new THREE.MeshLambertMaterial({ color: "#3b5568", transparent: true, opacity: 0.85 }),
     frame: new THREE.MeshLambertMaterial({ color: "#3a3d40" }),
@@ -226,19 +232,31 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
   const plan = typeof view === "number";
   // teren pod budynkiem w układzie bryły (0 = posadzka parteru)
   const site0 = m.site, terr0 = site0?.terrain ?? null, pl0 = m.placement ?? { x: 0, z: 0, rot: 0 };
-  const hb0 = site0 && terr0 ? Math.max(...footprintOnSite(layout, pl0).flat().map(([x, z]) => heightAt(terr0, x, z))) + 0.15 : 0;
+  const grading = computeGrading(layout);
+  const hb0 = grading?.hb ?? 0;
+  const siteH = (x: number, z: number) => (grading ? grading.height(x, z) : terr0 ? heightAt(terr0, x, z) : 0);
   const rot0 = buildingRotation(m);
   const groundLocal = (x: number, z: number) => {
     if (!site0 || !terr0) return 0;
     const [u, v] = rotY(x - layout.metrics.totalWidth / 2, z - m.depth / 2, rot0);
-    return heightAt(terr0, u + pl0.x, v + pl0.z) - hb0;
+    return siteH(u + pl0.x, v + pl0.z) - hb0;
   };
-  const shownFloors = plan ? layout.floors.filter((f) => f.index <= (view as number)) : layout.floors;
+  const allFl = layout.lower ? [layout.lower, ...layout.floors] : layout.floors;
+  const shownFloors = plan ? allFl.filter((f) => f.index <= (view as number)) : allFl;
 
   // otwory okienne i drzwiowe ze wszystkich pomieszczeń
   const openings: Opening[] = [];
-  for (const f of layout.floors) {
+  for (const f of allFl) {
     for (const r of f.rooms) {
+      // garaż w kondygnacji w stoku: brama od odsłoniętej strony
+      if (f.index === -1 && r.unheated && m.lower) {
+        const side = m.lower.side;
+        const horiz = side === "N" || side === "S";
+        const c = horiz ? (r.x0 + r.x1) / 2 : (r.z0 + r.z1) / 2;
+        const gw = Math.min((horiz ? r.x1 - r.x0 : r.z1 - r.z0) - 0.6, (m.garage ?? 1) >= 2 ? 5 : 2.6);
+        const line = side === "N" ? r.z0 - WALL : side === "S" ? r.z1 + WALL : side === "W" ? r.x0 - WALL : r.x1 + WALL;
+        if (r.exterior.includes(side)) openings.push({ side, line, a: c - gw / 2, b: c + gw / 2, sill: 0, height: 2.3, door: true, gate: true, floor: -1 });
+      }
       for (const w of r.windows) {
         const line = w.side === "N" ? r.z0 - WALL : w.side === "S" ? r.z1 + WALL : w.side === "W" ? r.x0 - WALL : r.x1 + WALL;
         openings.push({ side: w.side, line, a: w.center - w.width / 2, b: w.center + w.width / 2, sill: w.sill, height: w.height, door: false, floor: f.index });
@@ -262,7 +280,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
         const y0 = f.y;
         const fullTop = f.attic ? top : f.y + m.storeyHeight;
         const y1 = plan && f.index === view ? f.y + PLAN_CUT : Math.min(fullTop, top);
-        const material = plan && f.index === view ? mat.wallCut : mat.wall;
+        const material = plan && f.index === view ? mat.wallCut : f.index === -1 ? mat.lowerWall : mat.wall;
         const ops = openings.filter((o) => o.floor === f.index && o.side === side && Math.abs(o.line - sideLine(w, side)) < 0.02);
         wallWithOpenings(w, side, y0, y1, ops, material);
       }
@@ -401,8 +419,33 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     }
   }
 
-  // cokół
-  for (const w of ws) box(w.x0 - 0.02, -0.25, w.z0 - 0.02, w.x1 + 0.02, -0.005, w.z1 + 0.02, mat.plinth, false);
+  // cokół (pod kondygnacją w stoku – niżej)
+  const baseY = layout.lower ? -m.storeyHeight : 0;
+  for (const w of ws) box(w.x0 - 0.02, baseY - 0.25, w.z0 - 0.02, w.x1 + 0.02, baseY - 0.005, w.z1 + 0.02, mat.plinth, false);
+  // utwardzenia: parking, podjazd, plac przed garażem w stoku
+  if (grading && !plan) {
+    for (const p of grading.pads) {
+      if (!(p.kind === "parking" || p.kind === "podjazd" || (p.kind === "dolna" && m.lower?.garage))) continue;
+      const y0 = p.y0 + 0.17, y1 = (p.y1 ?? p.y0) + 0.17;
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(p.x0, y0, p.z0), new THREE.Vector3(p.x0, y1, p.z1), new THREE.Vector3(p.x1, y1, p.z1),
+        new THREE.Vector3(p.x0, y0, p.z0), new THREE.Vector3(p.x1, y1, p.z1), new THREE.Vector3(p.x1, y0, p.z0),
+      ]);
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute([p.x0, p.z0, p.x0, p.z1, p.x1, p.z1, p.x0, p.z0, p.x1, p.z1, p.x1, p.z0], 2));
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, mat.paving);
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      if (p.kind === "parking") {
+        // linie stanowisk co 2,6 m
+        const n = Math.max(1, Math.round((p.x1 - p.x0) / 2.6));
+        for (let i = 0; i <= n; i++) {
+          const x = p.x0 + ((p.x1 - p.x0) * i) / n;
+          box(x - 0.05, y0 + 0.005, p.z0 + 0.3, x + 0.05, y0 + 0.015, p.z1 - 0.3, mat.stripe, false);
+        }
+      }
+    }
+  }
   // styl górski: kamienne narożniki parteru (tam, gdzie nie ma okien)
   if (gorski && !plan) {
     const S = 0.95, P0 = 0.05;
@@ -426,7 +469,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
 
   if (!plan) {
     // linia stropu między kondygnacjami
-    for (const f of layout.floors.slice(1)) {
+    for (const f of allFl.filter((x) => x.index > (layout.lower ? -1 : 0))) {
       for (const w of ws) box(w.x0 - 0.03, f.y - 0.06, w.z0 - 0.03, w.x1 + 0.03, f.y + 0.02, w.z1 + 0.03, mat.slab, false);
     }
     buildRoof(layout, group, mat, top);
@@ -441,7 +484,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
     label(`${fmtM(tw)} m`, tw / 2, 0.1, m.depth + 1.6, "massing-dim");
     label(`${fmtM(m.depth)} m`, tw + 1.6, 0.1, m.depth / 2, "massing-dim");
   } else {
-    const fl = layout.floors[view as number];
+    const fl = floorAt(layout, view as number);
     if (fl) {
       // posadzka kondygnacji poniżej przekroju i strop nad niższą kondygnacją
       for (const w of ws) box(w.x0, fl.y - 0.3, w.z0, w.x1, fl.y, w.z1, mat.slab, false);
@@ -498,8 +541,8 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
   const pl = m.placement ?? { x: 0, z: 0, rot: 0 };
   // poziom posadzki parteru: najwyższy punkt terenu pod budynkiem (nic nie jest zakopane)
   const fp = site ? footprintOnSite(layout, pl) : [];
-  const hb = site && terrain ? Math.max(...fp.flat().map(([x, z]) => heightAt(terrain, x, z))) + 0.15 : 0;
-  const gy = (x: number, z: number) => (site && terrain ? heightAt(terrain, x + pl.x, z + pl.z) - hb : 0);
+  const hb = grading?.hb ?? (site && terrain ? Math.max(...fp.flat().map(([x, z]) => heightAt(terrain, x, z))) + 0.15 : 0);
+  const gy = (x: number, z: number) => (site && terrain ? siteH(x + pl.x, z + pl.z) - hb : 0);
 
   if (site) {
     // podmurówka do terenu od niższej strony
@@ -513,9 +556,19 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
         const [u, v] = rotY(x - cx, z - cz, rot);
         return gy(u, v);
       }));
-      if (low < -0.26) box(x0 - 0.02, low - 0.1, z0 - 0.02, x1 + 0.02, -0.25, z1 + 0.02, mat.plinth, false);
+      if (low < baseY - 0.26) box(x0 - 0.02, low - 0.1, z0 - 0.02, x1 + 0.02, baseY - 0.25, z1 + 0.02, mat.plinth, false);
     }
-    outer.add(siteGroup(site, pl, hb));
+    const sg = siteGroup(site, pl, hb, grading);
+    // rzut = przekrój poziomy: teren ponad płaszczyzną cięcia jest odcięty (widać rzut kondygnacji w stoku)
+    if (plan) {
+      const cutY = (floorAt(layout, view as number)?.y ?? 0) + PLAN_CUT;
+      const clip = [new THREE.Plane(new THREE.Vector3(0, -1, 0), cutY)];
+      sg.traverse((o) => {
+        const mm = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if (mm && !Array.isArray(mm)) mm.clippingPlanes = clip;
+      });
+    }
+    outer.add(sg);
   }
 
   const R = Math.max(layout.metrics.totalWidth, m.depth) / 2;
@@ -587,7 +640,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
 }
 
 /** Teren z ortofotomapą i granica działki; przesunięte tak, żeby budynek był w (0, 0, 0). */
-function siteGroup(site: Site, pl: Placement, hb: number): THREE.Group {
+function siteGroup(site: Site, pl: Placement, hb: number, grading: Grading | null): THREE.Group {
   const g = new THREE.Group();
   g.position.set(-pl.x, -hb, -pl.z);
   const t = site.terrain;
@@ -596,14 +649,18 @@ function siteGroup(site: Site, pl: Placement, hb: number): THREE.Group {
   if (t) [x0, x1, z0, z1] = [t.x0, t.x0 + (t.nx - 1) * t.step, t.z0, t.z0 + (t.nz - 1) * t.step];
   else [x0, x1, z0, z1] = [x0 - 25, x1 + 25, z0 - 25, z1 + 25];
   const [wx, wz] = [x1 - x0, z1 - z0];
-  const geo = new THREE.PlaneGeometry(wx, wz, t ? t.nx - 1 : 1, t ? t.nz - 1 : 1);
+  // po niwelacji gęstsza siatka (krawędzie wypłaszczeń i skarp)
+  const sx = grading ? Math.min(220, Math.ceil(wx / 0.8)) : t ? t.nx - 1 : 1;
+  const sz = grading ? Math.min(220, Math.ceil(wz / 0.8)) : t ? t.nz - 1 : 1;
+  const geo = new THREE.PlaneGeometry(wx, wz, sx, sz);
   geo.rotateX(-Math.PI / 2);
   geo.translate(x0 + wx / 2, 0, z0 + wz / 2);
   if (t) {
     const pos = geo.attributes.position;
-    for (let k = 0; k < pos.count; k++) pos.setY(k, t.h[k] ?? 0);
+    for (let k = 0; k < pos.count; k++) pos.setY(k, grading ? grading.height(pos.getX(k), pos.getZ(k)) : t.h[k] ?? 0);
     geo.computeVertexNormals();
   }
+  const hAt = (x: number, z: number) => (grading ? grading.height(x, z) : heightAt(t, x, z));
   const material = new THREE.MeshLambertMaterial({ color: "#dfe7d8" });
   const ground = new THREE.Mesh(geo, material);
   ground.receiveShadow = true;
@@ -629,7 +686,7 @@ function siteGroup(site: Site, pl: Placement, hb: number): THREE.Group {
     const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
     for (let k = 0; k < steps; k++) {
       const [x, z] = [ax + ((bx - ax) * k) / steps, az + ((bz - az) * k) / steps];
-      pts.push(new THREE.Vector3(x, heightAt(t, x, z) + 0.12, z));
+      pts.push(new THREE.Vector3(x, hAt(x, z) + 0.12, z));
     }
   }
   if (pts.length) pts.push(pts[0].clone());
@@ -637,7 +694,7 @@ function siteGroup(site: Site, pl: Placement, hb: number): THREE.Group {
   // słupki graniczne
   for (const [x, z] of site.polygon) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.8, 8), new THREE.MeshLambertMaterial({ color: "#f97316" }));
-    post.position.set(x, heightAt(t, x, z) + 0.4, z);
+    post.position.set(x, hAt(x, z) + 0.4, z);
     post.castShadow = true;
     g.add(post);
   }
@@ -731,6 +788,20 @@ function tileTex() {
       g.fillRect(0, y, s, rh);
       g.fillStyle = "#3a3f44";
       for (let k = -1; k <= cols; k++) g.fillRect(k * cw + (i % 2) * (cw / 2), y, 2, rh);
+    }
+  });
+}
+
+/** Kostka brukowa, 1 jednostka = 1 m. */
+function pavingTex() {
+  return canvasTex((g, s) => {
+    g.fillStyle = "#8e8c86";
+    g.fillRect(0, 0, s, s);
+    const n = 5;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n * 2; j++) {
+      const c = 150 + ((i * 7 + j * 13) % 5) * 6;
+      g.fillStyle = `rgb(${c},${c - 2},${c - 6})`;
+      g.fillRect((j * s) / (n * 2) + ((i % 2) * s) / (n * 4) + 1, (i * s) / n + 1, s / (n * 2) - 2, s / n - 2);
     }
   });
 }
@@ -884,6 +955,10 @@ function chimney(layout: Layout, group: THREE.Group, mat: DetailMats, top: numbe
   const cap = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.08, 0.9), mat.flatRoof);
   cap.position.set(x, y1 + 0.04, z);
   group.add(cap);
+}
+
+function floorAt(layout: Layout, v: number): FloorPlan | undefined {
+  return v === -1 ? layout.lower : layout.floors[v];
 }
 
 function shortName(n: string) {
