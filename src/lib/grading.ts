@@ -82,7 +82,7 @@ export function computeGrading(layout: Layout): Grading | null {
   const m = layout.massing;
   const site = m.site;
   const t = site?.terrain;
-  if (!site || !t) return null;
+  if (!site || !t || m.keepTerrain) return null;
   const hb = floorLevel(layout);
   const { toSite, toLocal } = frames(layout);
   const ground = (x: number, z: number) => heightAt(t, ...toSite(x, z)) - hb; // teren w układzie bryły

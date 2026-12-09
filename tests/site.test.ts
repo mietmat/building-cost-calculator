@@ -132,3 +132,15 @@ describe("dom na stoku", () => {
     expect(l.metrics.garageArea).toBeGreaterThan(14);
   });
 });
+
+describe("teren bez zmian", () => {
+  it("wyłączona niwelacja: brak wypłaszczeń i robót ziemnych w kosztorysie", () => {
+    const b = emptyBrief();
+    const { massing } = proposeMassing(b, site(0, 0.2));
+    const l = computeLayout({ ...massing, keepTerrain: true });
+    expect(computeGrading(l)).toBeNull();
+    const bld = applyLayout(exampleBuilding(), l);
+    expect(bld.cutVolume).toBe(0);
+    expect(bld.fillVolume).toBe(0);
+  });
+});

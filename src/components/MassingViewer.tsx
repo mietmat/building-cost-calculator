@@ -5,7 +5,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { Placement, Site, buildingRotation, footprintOnSite, heightAt, rotY } from "@/lib/site";
 import type { NeighborBuilding } from "@/lib/neighbors";
-import { Grading, computeGrading } from "@/lib/grading";
+import { Grading, computeGrading, floorLevel } from "@/lib/grading";
 import type { FloorPlan } from "@/lib/massing";
 import { Layout, PARTITION, RoomKind, Side, WALL, Wing, exteriorSides, garageRect, gardenSide, overhangOf, wallTop } from "@/lib/massing";
 import { Item, ItemKind, planInterior } from "@/lib/interior";
@@ -233,7 +233,7 @@ function buildModel(layout: Layout, view: ViewMode): THREE.Group {
   // teren pod budynkiem w układzie bryły (0 = posadzka parteru)
   const site0 = m.site, terr0 = site0?.terrain ?? null, pl0 = m.placement ?? { x: 0, z: 0, rot: 0 };
   const grading = computeGrading(layout);
-  const hb0 = grading?.hb ?? 0;
+  const hb0 = grading?.hb ?? floorLevel(layout);
   const siteH = (x: number, z: number) => (grading ? grading.height(x, z) : terr0 ? heightAt(terr0, x, z) : 0);
   const rot0 = buildingRotation(m);
   const groundLocal = (x: number, z: number) => {

@@ -62,6 +62,8 @@ export interface Massing {
   parking?: number;
   /** Minimalna odległość budynku od granicy od strony wjazdu [m] (miejsce na parking, linia zabudowy). */
   frontSetback?: number;
+  /** Bez niwelacji: teren działki zostaje taki, jak w danych (bez nasypów, wykopów, utwardzeń). */
+  keepTerrain?: boolean;
 }
 
 export type Style = "klasyczny" | "gorski";

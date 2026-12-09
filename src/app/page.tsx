@@ -143,7 +143,10 @@ export default function Home() {
           onBrief={(x) => touch((p) => { p.brief = x; })}
           onChat={(c) => touch((p) => { p.chat = c; })}
           onDesign={() => {
-            const { massing, reasons } = proposeMassing(current.brief ?? emptyBrief(), current.site);
+            const proposal = proposeMassing(current.brief ?? emptyBrief(), current.site);
+            const reasons = proposal.reasons;
+            // wybór „teren bez zmian” zostaje przy ponownym projektowaniu
+            const massing = { ...proposal.massing, keepTerrain: current.massing?.keepTerrain };
             touch((p) => { p.brief = p.brief ?? emptyBrief(); p.massing = massing; p.designNotes = reasons; p.building = applyLayout(p.building, computeLayout(massing)); });
             setTab("bryla");
           }}

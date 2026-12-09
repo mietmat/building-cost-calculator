@@ -180,8 +180,13 @@ export function MassingPanel({ massing, applied, notes, onChange, onBackToBrief 
               return dh && dh.depth >= 1.2 ? <p className="self-end text-xs text-muted">Teren opada o {fmt(dh.depth, 1)} m – można dodać użytkową kondygnację w stoku.</p> : null;
             })()}
           </div>
+          <label className="mt-3 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={!m.keepTerrain} onChange={(e) => set({ keepTerrain: !e.target.checked })} />
+            Niwelacja terenu (wypłaszczenia, nasyp, wykop, parking i podjazd)
+          </label>
+          {m.keepTerrain && <p className="mt-1 text-xs text-muted">Teren bez zmian – taki jak w danych z Geoportalu; kosztorys bez wykopu i nasypu.</p>}
           {grading && (
-            <p className="mt-3 text-xs text-muted">
+            <p className="mt-1 text-xs text-muted">
               Niwelacja terenu: wykop ok. <b>{fmt(grading.cut, 0)} m³</b>, nasyp ok. <b>{fmt(grading.fill, 0)} m³</b> (skarpy 1:1,5), utwardzenia {fmt(grading.paved, 0)} m²
               {grading.drivewaySlope > 0 ? `, spadek podjazdu ${grading.drivewaySlope}%` : ""}. Ilości trafiają do kosztorysu.
             </p>
