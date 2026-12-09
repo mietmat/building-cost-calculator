@@ -1,0 +1,747 @@
+/**
+ * Bryła budynku i propozycja układu pomieszczeń.
+ *
+ * Układ współrzędnych (m): x rośnie na wschód, z na południe, y w górę.
+ * Skrzydło główne leży od północy (strona wejścia), skrzydła boczne biegną
+ * na południe, więc dziedziniec i ogród są od południa.
+ */
+import { Building, RoofType, round } from "./model";
+
+export type ShapeId = "prostokat" | "L" | "T" | "U";
+export type StoreyMode = "parterowy" | "poddasze" | "pietrowy";
+export type RoomKind = "dzienna" | "nocna" | "sanitarna" | "komunikacja" | "techniczna";
+export type Side = "N" | "S" | "W" | "E";
+
+export interface Massing {
+  shape: ShapeId;
+  /** Szerokość całkowita (wschód–zachód). */
+  width: number;
+  /** Głębokość całkowita (północ–południe). */
+  depth: number;
+  /** Głębokość skrzydła głównego (północnego); bryły L, T, U. */
+  barDepth: number;
+  /** Szerokość skrzydła bocznego; bryły L, T, U. */
+  wingWidth: number;
+  storeyMode: StoreyMode;
+  /** Wysokość kondygnacji brutto (od podłogi do podłogi). */
+  storeyHeight: number;
+  roofType: RoofType;
+  /** Kąt nachylenia dachu w stopniach. */
+  roofPitch: number;
+  /** Ścianka kolankowa na poddaszu. */
+  kneeWall: number;
+  bedrooms: number;
+  openKitchen: boolean;
+  office: boolean;
+}
+
+export const WALL = 0.45; // ściana zewnętrzna z ociepleniem
+export const PARTITION = 0.12; // ścianka działowa
+export const CORRIDOR = 1.2;
+export const STAIRS_WIDTH = 2.8;
+export const OVERHANG = 0.6; // okap
+const SLAB = 0.3; // strop z posadzką
+
+export const SHAPES: { id: ShapeId; label: string; description: string }[] = [
+  { id: "prostokat", label: "Prostokąt", description: "Zwarta bryła: najtańsza w budowie i najmniejsze straty ciepła" },
+  { id: "L", label: "Litera L", description: "Skrzydło dzienne i nocne, osłonięty taras od południa" },
+  { id: "T", label: "Litera T", description: "Skrzydło główne z przybudówką od ogrodu" },
+  { id: "U", label: "Litera U", description: "Dziedziniec od południa; duży obwód, wyższy koszt" },
+];
+
+export const STOREY_MODES: { id: StoreyMode; label: string }[] = [
+  { id: "parterowy", label: "Parterowy" },
+  { id: "poddasze", label: "Z poddaszem użytkowym" },
+  { id: "pietrowy", label: "Piętrowy" },
+];
+
+const PRESETS: Record<ShapeId, Pick<Massing, "width" | "depth" | "barDepth" | "wingWidth">> = {
+  prostokat: { width: 13, depth: 9.5, barDepth: 9, wingWidth: 7 },
+  L: { width: 16, depth: 15, barDepth: 9, wingWidth: 8 },
+  T: { width: 18, depth: 15, barDepth: 9, wingWidth: 8 },
+  U: { width: 21, depth: 15, barDepth: 8.5, wingWidth: 7.5 },
+};
+
+export function shapePreset(m: Massing, shape: ShapeId): Massing {
+  return normalizeMassing({ ...m, shape, ...PRESETS[shape] });
+}
+
+/** Bryła startowa dopasowana do danych budynku (prostokąt o tej samej powierzchni zabudowy). */
+export function defaultMassing(b: Building): Massing {
+  const fp = b.footprintArea > 20 ? b.footprintArea : 110;
+  const width = round(Math.sqrt(fp * 1.4), 1);
+  const storeyMode: StoreyMode = b.storeys >= 2 ? (b.roofType === "plaski" ? "pietrowy" : "poddasze") : "parterowy";
+  return normalizeMassing({
+    shape: "prostokat",
+    width,
+    depth: round(fp / width, 1),
+    barDepth: 9,
+    wingWidth: 8,
+    storeyMode,
+    storeyHeight: b.storeyHeight || 3,
+    roofType: b.roofType,
+    roofPitch: b.roofType === "jednospadowy" ? 15 : storeyMode === "poddasze" ? 40 : 30,
+    kneeWall: 1,
+    bedrooms: Math.max(1, Math.min(6, (b.occupants || 3) - 1)),
+    openKitchen: true,
+    office: false,
+  });
+}
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(x) ? x : lo));
+
+/** Pilnuje, żeby wymiary dawały sensowną bryłę (np. skrzydło nie szersze niż budynek). */
+export function normalizeMassing(m: Massing): Massing {
+  const out = { ...m };
+  out.width = round(clamp(m.width, 6, 40), 2);
+  out.depth = round(clamp(m.depth, 6, 40), 2);
+  if (out.shape !== "prostokat") {
+    out.depth = Math.max(out.depth, 8);
+    out.barDepth = round(clamp(m.barDepth, 5, out.depth - 3), 2);
+    const maxWing = out.shape === "U" ? (out.width - 3) / 2 : out.width - 3;
+    out.wingWidth = round(clamp(m.wingWidth, 4, Math.max(4, maxWing)), 2);
+    if (out.shape === "U") out.width = Math.max(out.width, out.wingWidth * 2 + 3);
+  }
+  out.storeyHeight = round(clamp(m.storeyHeight, 2.6, 4), 2);
+  if (out.storeyMode === "poddasze" && out.roofType === "plaski") out.roofType = "dwuspadowy";
+  out.roofPitch = round(clamp(m.roofPitch, out.roofType === "jednospadowy" ? 3 : 10, 55), 1);
+  out.kneeWall = round(clamp(m.kneeWall, 0, 1.6), 2);
+  out.bedrooms = Math.round(clamp(m.bedrooms, 1, 8));
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Skrzydła bryły
+
+export interface Wing {
+  x0: number; z0: number; x1: number; z1: number;
+  /** Oś podłużna skrzydła (kalenica biegnie wzdłuż niej). */
+  axis: "x" | "z";
+  /** Kierunek (wzdłuż osi poprzecznej) strony „ogrodowej”: tam trafiają pokoje. */
+  primaryDir: 1 | -1;
+}
+
+export function wings(m: Massing): Wing[] {
+  const { width: W, depth: D, barDepth: a, wingWidth: b } = m;
+  const main: Wing = { x0: 0, z0: 0, x1: W, z1: a, axis: "x", primaryDir: 1 };
+  switch (m.shape) {
+    case "prostokat":
+      return [{ x0: 0, z0: 0, x1: W, z1: D, axis: W >= D ? "x" : "z", primaryDir: 1 }];
+    case "L":
+      return [main, { x0: 0, z0: a, x1: b, z1: D, axis: "z", primaryDir: 1 }];
+    case "T":
+      return [main, { x0: (W - b) / 2, z0: a, x1: (W + b) / 2, z1: D, axis: "z", primaryDir: 1 }];
+    case "U":
+      return [main, { x0: 0, z0: a, x1: b, z1: D, axis: "z", primaryDir: 1 }, { x0: W - b, z0: a, x1: W, z1: D, axis: "z", primaryDir: -1 }];
+  }
+}
+
+const EPS = 1e-6;
+
+export function insideFootprint(ws: Wing[], x: number, z: number): boolean {
+  return ws.some((w) => x > w.x0 + EPS && x < w.x1 - EPS && z > w.z0 + EPS && z < w.z1 - EPS);
+}
+
+const OUT: Record<Side, [number, number]> = { N: [0, -1], S: [0, 1], W: [-1, 0], E: [1, 0] };
+
+function sideSegment(r: { x0: number; z0: number; x1: number; z1: number }, s: Side): [number, number, number, number] {
+  switch (s) {
+    case "N": return [r.x0, r.z0, r.x1, r.z0];
+    case "S": return [r.x0, r.z1, r.x1, r.z1];
+    case "W": return [r.x0, r.z0, r.x0, r.z1];
+    case "E": return [r.x1, r.z0, r.x1, r.z1];
+  }
+}
+
+/** Czy bok skrzydła w całości przylega do innego skrzydła (wtedy nie ma tam ściany zewnętrznej). */
+function sideShared(ws: Wing[], w: Wing, s: Side): boolean {
+  const [ax, az, bx, bz] = sideSegment(w, s);
+  const [dx, dz] = OUT[s];
+  for (let i = 0; i <= 10; i++) {
+    const t = 0.02 + (0.96 * i) / 10;
+    if (!insideFootprint(ws, ax + (bx - ax) * t + dx * 0.05, az + (bz - az) * t + dz * 0.05)) return false;
+  }
+  return true;
+}
+
+export function exteriorSides(ws: Wing[], w: Wing): Side[] {
+  return (["N", "S", "W", "E"] as Side[]).filter((s) => !sideShared(ws, w, s));
+}
+
+function interior(ws: Wing[], w: Wing) {
+  const ext = exteriorSides(ws, w);
+  return {
+    x0: w.x0 + (ext.includes("W") ? WALL : 0),
+    x1: w.x1 - (ext.includes("E") ? WALL : 0),
+    z0: w.z0 + (ext.includes("N") ? WALL : 0),
+    z1: w.z1 - (ext.includes("S") ? WALL : 0),
+  };
+}
+
+function touchingLength(p: Wing, q: Wing): number {
+  const ox = Math.max(0, Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0));
+  const oz = Math.max(0, Math.min(p.z1, q.z1) - Math.max(p.z0, q.z0));
+  if (Math.abs(p.z1 - q.z0) < EPS || Math.abs(q.z1 - p.z0) < EPS) return ox;
+  if (Math.abs(p.x1 - q.x0) < EPS || Math.abs(q.x1 - p.x0) < EPS) return oz;
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Program funkcjonalny
+
+interface RoomSpec {
+  name: string;
+  kind: RoomKind;
+  target: number;
+  side: "P" | "S";
+  habitable: boolean;
+  /** Pomieszczenie o stałej szerokości (schody): to samo miejsce na każdej kondygnacji. */
+  fixedWidth?: number;
+  /** Może przejść na drugą stronę korytarza, gdy po jednej brakuje miejsca. */
+  flexible?: boolean;
+  minArea?: number;
+}
+
+const P = (name: string, kind: RoomKind, target: number, extra: Partial<RoomSpec> = {}): RoomSpec =>
+  ({ name, kind, target, side: "P", habitable: kind === "dzienna" || kind === "nocna", ...extra });
+const S = (name: string, kind: RoomKind, target: number, extra: Partial<RoomSpec> = {}): RoomSpec =>
+  ({ name, kind, target, side: "S", habitable: false, ...extra });
+
+function bedroomSpecs(m: Massing, size: number): RoomSpec[] {
+  const out = [P("Sypialnia główna", "nocna", size + 3, { minArea: 8 })];
+  for (let i = 1; i < m.bedrooms; i++) out.push(P(`Pokój ${i}`, "nocna", size, { minArea: 8, flexible: true }));
+  return out;
+}
+
+function kitchen(m: Massing): RoomSpec {
+  return m.openKitchen
+    ? S("Kuchnia (otwarta)", "dzienna", 11, { flexible: true, minArea: 5 })
+    : S("Kuchnia", "dzienna", 12, { flexible: true, minArea: 5, habitable: true });
+}
+
+/** Lista pomieszczeń dla kondygnacji, w kolejności strefa dzienna → nocna. */
+function program(m: Massing, floor: number): RoomSpec[] {
+  const stairs = S("Schody", "komunikacja", 0, { fixedWidth: STAIRS_WIDTH });
+  if (m.storeyMode === "parterowy") {
+    return [
+      S("Wiatrołap", "komunikacja", 5),
+      S("WC", "sanitarna", 2.5),
+      P("Salon", "dzienna", 26, { minArea: 16 }),
+      P("Jadalnia", "dzienna", 12),
+      kitchen(m),
+      S("Spiżarnia", "techniczna", 3),
+      S("Pom. techniczne / pralnia", "techniczna", 7),
+      ...(m.office ? [P("Gabinet", "dzienna", 9, { flexible: true, minArea: 8 })] : []),
+      ...bedroomSpecs(m, 11),
+      S("Łazienka", "sanitarna", 7, { minArea: 3.5 }),
+      S("Garderoba", "techniczna", 4),
+    ];
+  }
+  if (floor === 0) {
+    return [
+      stairs,
+      S("Wiatrołap", "komunikacja", 5),
+      S("WC z prysznicem", "sanitarna", 4),
+      P("Salon", "dzienna", 30, { minArea: 16 }),
+      P("Jadalnia", "dzienna", 14),
+      kitchen(m),
+      S("Spiżarnia", "techniczna", 3),
+      S("Pom. techniczne", "techniczna", 7),
+      m.office
+        ? P("Gabinet", "dzienna", 10, { flexible: true, minArea: 8 })
+        : P("Pokój gościnny", "nocna", 11, { flexible: true, minArea: 8 }),
+    ];
+  }
+  return [
+    stairs,
+    ...bedroomSpecs(m, 12),
+    S("Łazienka", "sanitarna", 8, { minArea: 3.5 }),
+    ...(m.bedrooms >= 3 ? [S("Łazienka przy sypialni", "sanitarna", 5)] : []),
+    S("Garderoba", "techniczna", 5),
+    S("Pralnia", "techniczna", 4),
+  ];
+}
+
+/** Dodatkowe pomieszczenia, gdy bryła jest wyraźnie większa niż program. */
+const EXTRAS: RoomSpec[] = [
+  P("Pokój rekreacyjny", "dzienna", 14, { flexible: true }),
+  S("Garderoba / schowek", "techniczna", 4),
+  P("Pokój dodatkowy", "nocna", 11, { flexible: true }),
+  S("Łazienka gościnna", "sanitarna", 4),
+  S("Pom. gospodarcze", "techniczna", 6),
+];
+
+// ---------------------------------------------------------------------------
+// Układ pomieszczeń
+
+/** Okno w ścianie zewnętrznej; center – położenie środka wzdłuż ściany (x dla N/S, z dla W/E). */
+export interface WindowSpec { side: Side; center: number; width: number; height: number; sill: number }
+
+export interface Room {
+  id: string;
+  name: string;
+  kind: RoomKind;
+  floor: number;
+  x0: number; z0: number; x1: number; z1: number;
+  /** Powierzchnia netto (bez ścianek działowych). */
+  area: number;
+  /** Powierzchnia użytkowa wliczana (na poddaszu z uwzględnieniem skosów). */
+  counted: number;
+  habitable: boolean;
+  exterior: Side[];
+  windows: WindowSpec[];
+}
+
+export interface FloorPlan {
+  index: number;
+  name: string;
+  /** Rzędna podłogi. */
+  y: number;
+  attic: boolean;
+  rooms: Room[];
+}
+
+export interface MassingMetrics {
+  footprint: number;
+  perimeter: number;
+  wallHeight: number;
+  ridgeHeight: number;
+  wallArea: number;
+  roofArea: number;
+  usable: number;
+  habitable: number;
+  volume: number;
+  windowArea: number;
+  compactness: number; // A/V
+}
+
+export interface Layout {
+  massing: Massing;
+  wings: Wing[];
+  floors: FloorPlan[];
+  metrics: MassingMetrics;
+  warnings: string[];
+}
+
+interface Segment {
+  wing: number;
+  side: "P" | "S";
+  axis: "x" | "z";
+  l0: number; l1: number; c0: number; c1: number;
+}
+
+/** Dzieli wnętrze skrzydła na pas pokoi od ogrodu, korytarz i pas pomieszczeń obsługi. */
+function wingBands(ws: Wing[], wi: number) {
+  const w = ws[wi];
+  const r = interior(ws, w);
+  const [l0, l1, c0, c1] = w.axis === "x" ? [r.x0, r.x1, r.z0, r.z1] : [r.z0, r.z1, r.x0, r.x1];
+  const D = c1 - c0;
+  const seg = (side: "P" | "S", a: number, b: number): Segment => ({ wing: wi, side, axis: w.axis, l0, l1, c0: a, c1: b });
+  const segs: Segment[] = [];
+  let corridor: [number, number] | null = null;
+  const prim = (d: number): [number, number] => (w.primaryDir > 0 ? [c1 - d, c1] : [c0, c0 + d]);
+  if (D >= 7.6) {
+    const pd = (D - CORRIDOR) * 0.55;
+    const [p0, p1] = prim(pd);
+    segs.push(seg("P", p0, p1));
+    corridor = w.primaryDir > 0 ? [p0 - CORRIDOR, p0] : [p1, p1 + CORRIDOR];
+    segs.push(w.primaryDir > 0 ? seg("S", c0, p0 - CORRIDOR) : seg("S", p1 + CORRIDOR, c1));
+  } else if (D >= 4.2) {
+    const [p0, p1] = prim(D - CORRIDOR);
+    segs.push(seg("P", p0, p1));
+    corridor = w.primaryDir > 0 ? [c0, p0] : [p1, c1];
+  } else {
+    segs.push(seg("P", c0, c1));
+  }
+  // Fragment pasa, który od zewnątrz przylega do innego skrzydła (np. środek skrzydła głównego w bryle T),
+  // nie ma okna: robimy z niego hol łączący skrzydła.
+  const halls: { l0: number; l1: number; c0: number; c1: number }[] = [];
+  const out: Segment[] = [];
+  for (const s of segs) {
+    const outward = s.side === "P" ? w.primaryDir : -w.primaryDir;
+    const edge = outward > 0 ? s.c1 : s.c0;
+    const blockedAt = (l: number) => {
+      const c = edge + outward * (WALL + 0.05);
+      return w.axis === "x" ? insideFootprint(ws, l, c) : insideFootprint(ws, c, l);
+    };
+    let pieces: [number, number, boolean][] = [];
+    const step = 0.1;
+    for (let l = s.l0; l < s.l1 - EPS; l += step) {
+      const b = blockedAt(Math.min(l + step / 2, s.l1));
+      const last = pieces[pieces.length - 1];
+      if (last && last[2] === b) last[1] = Math.min(l + step, s.l1);
+      else pieces.push([l, Math.min(l + step, s.l1), b]);
+    }
+    // zablokowany odcinek przy końcu pasa ma okno w ścianie szczytowej – zostaje dla pokoi
+    pieces = pieces.map((p, i) => [p[0], p[1], p[2] && i > 0 && i < pieces.length - 1] as [number, number, boolean]);
+    let merged: [number, number, boolean][] = [];
+    for (const p of pieces) {
+      const last = merged[merged.length - 1];
+      if (last && last[2] === p[2]) last[1] = p[1];
+      else merged.push([...p]);
+    }
+    // sąsiednie pokoje zabierają po 1,5 m zasłoniętego odcinka (mają okno na pozostałej części ściany), reszta to hol
+    merged = merged.flatMap(([a, b, blocked]) => {
+      if (!blocked || b - a <= 3) return [[a, b, blocked] as [number, number, boolean]];
+      const half = Math.max(1.5, (b - a - 3) / 2);
+      const mid = (a + b) / 2;
+      return [[a, mid - half, false], [mid - half, mid + half, true], [mid + half, b, false]] as [number, number, boolean][];
+    });
+    const joined: [number, number, boolean][] = [];
+    for (const p of merged) {
+      const last = joined[joined.length - 1];
+      if (last && last[2] === p[2]) last[1] = p[1];
+      else joined.push([...p]);
+    }
+    merged = joined;
+    for (const [a, b, blocked] of merged) {
+      if (blocked) halls.push({ l0: a, l1: b, c0: s.c0, c1: s.c1 });
+      else out.push({ ...s, l0: a, l1: b });
+    }
+  }
+  return { segs: out, corridor, halls, l0, l1 };
+}
+
+function rectOf(axis: "x" | "z", l0: number, l1: number, c0: number, c1: number) {
+  return axis === "x" ? { x0: l0, x1: l1, z0: c0, z1: c1 } : { x0: c0, x1: c1, z0: l0, z1: l1 };
+}
+
+/** Rozkłada pomieszczenia jednej strony korytarza na odcinki (skrzydła). */
+function fillSide(segs: Segment[], specs: RoomSpec[]): { spec: RoomSpec; seg: Segment; l0: number; l1: number }[] {
+  if (!segs.length) return [];
+  const avail = segs.map((s) => ({ ...s }));
+  const out: { spec: RoomSpec; seg: Segment; l0: number; l1: number }[] = [];
+  for (const spec of specs.filter((s) => s.fixedWidth)) {
+    const s = avail[0];
+    const w = Math.min(spec.fixedWidth!, s.l1 - s.l0);
+    out.push({ spec, seg: s, l0: s.l0, l1: s.l0 + w });
+    s.l0 += w;
+  }
+  const usable = avail.filter((s) => s.l1 - s.l0 > 0.5);
+  if (!usable.length) return out;
+  const caps = usable.map((s) => (s.l1 - s.l0) * (s.c1 - s.c0));
+  const totalCap = caps.reduce((a, b) => a + b, 0);
+  // minimalna szerokość: pokoje 2,7 m, pozostałe 1,5 m (wąskie pomieszczenia są nieużyteczne)
+  const avgDepth = totalCap / usable.reduce((a, s) => a + s.l1 - s.l0, 0);
+  const rest = specs.filter((s) => !s.fixedWidth).map((s) => ({ ...s, target: Math.max(s.target, (s.habitable ? 2.7 : 1.5) * avgDepth) }));
+  const groups = splitIntoSegments(rest, caps);
+  usable.forEach((s, i) => {
+    const g = groups[i].length ? groups[i] : [s.side === "P" ? P("Pokój dodatkowy", "nocna", 1) : S("Schowek", "techniczna", 1)];
+    const sum = g.reduce((a, x) => a + x.target, 0);
+    let l = s.l0;
+    g.forEach((spec, k) => {
+      const next = k === g.length - 1 ? s.l1 : l + ((s.l1 - s.l0) * spec.target) / sum;
+      out.push({ spec, seg: s, l0: l, l1: next });
+      l = next;
+    });
+  });
+  return out;
+}
+
+/**
+ * Dzieli listę pomieszczeń (z zachowaniem kolejności stref) na kolejne odcinki tak,
+ * żeby w każdym odcinku stosunek miejsca do potrzeb był możliwie bliski 1.
+ */
+function splitIntoSegments(rooms: RoomSpec[], caps: number[]): RoomSpec[][] {
+  const n = rooms.length;
+  const k = caps.length;
+  const total = rooms.reduce((a, r) => a + r.target, 0) || 1;
+  const capTotal = caps.reduce((a, b) => a + b, 0);
+  const cost = (from: number, to: number, seg: number) => {
+    if (from === to) return caps[seg] * 4; // pusty odcinek – kara, ale dopuszczalny
+    const need = (rooms.slice(from, to).reduce((a, r) => a + r.target, 0) * capTotal) / total;
+    const ratio = caps[seg] / need;
+    return Math.log(ratio) ** 2 * need;
+  };
+  // programowanie dynamiczne: best[i][j] – najlepszy koszt dla pierwszych j pokoi w pierwszych i odcinkach
+  const best: number[][] = Array.from({ length: k + 1 }, () => Array(n + 1).fill(Infinity));
+  const cut: number[][] = Array.from({ length: k + 1 }, () => Array(n + 1).fill(0));
+  best[0][0] = 0;
+  for (let i = 1; i <= k; i++) {
+    for (let j = 0; j <= n; j++) {
+      for (let p = 0; p <= j; p++) {
+        const c = best[i - 1][p] + cost(p, j, i - 1);
+        if (c < best[i][j]) { best[i][j] = c; cut[i][j] = p; }
+      }
+    }
+  }
+  const groups: RoomSpec[][] = [];
+  let j = n;
+  for (let i = k; i >= 1; i--) {
+    const p = cut[i][j];
+    groups.unshift(rooms.slice(p, j));
+    j = p;
+  }
+  return groups;
+}
+
+/** Przenosi pomieszczenia między stronami korytarza i dokłada dodatkowe, żeby proporcje były rozsądne. */
+function balance(specs: RoomSpec[], capP: number, capS: number): RoomSpec[] {
+  let list = specs.map((s) => ({ ...s }));
+  if (capS <= 0) return list.map((s) => ({ ...s, side: "P" as const }));
+  const ratio = () => {
+    const tp = list.filter((s) => s.side === "P" && !s.fixedWidth).reduce((a, s) => a + s.target, 0) || 1;
+    const ts = list.filter((s) => s.side === "S" && !s.fixedWidth).reduce((a, s) => a + s.target, 0) || 1;
+    return { rp: capP / tp, rs: capS / ts };
+  };
+  for (let guard = 0; guard < 6; guard++) {
+    const { rp, rs } = ratio();
+    if (rs > rp * 1.4) {
+      const c = [...list].reverse().find((s) => s.side === "P" && s.flexible);
+      if (!c) break;
+      c.side = "S";
+    } else if (rp > rs * 1.4) {
+      const c = list.find((s) => s.side === "S" && s.flexible);
+      if (!c) break;
+      c.side = "P";
+    } else break;
+  }
+  const extras = EXTRAS.map((e) => ({ ...e }));
+  for (let guard = 0; guard < 8; guard++) {
+    const { rp, rs } = ratio();
+    const side = rp >= rs ? "P" : "S";
+    if (Math.max(rp, rs) <= 1.35) break;
+    const i = extras.findIndex((e) => e.side === side);
+    if (i < 0) break;
+    list = [...list, ...extras.splice(i, 1)];
+  }
+  return list;
+}
+
+const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
+
+/** Część powierzchni pomieszczenia na poddaszu: wysokość < 1,4 m – 0%, 1,4–2,2 m – 50%, ≥ 2,2 m – 100%. */
+function atticShares(m: Massing, w: Wing, c0: number, c1: number): { counted: number; full: number } {
+  const [W0, W1] = w.axis === "x" ? [w.z0, w.z1] : [w.x0, w.x1];
+  const t = tan(m.roofPitch);
+  const steps = 40;
+  let counted = 0;
+  let full = 0;
+  for (let i = 0; i < steps; i++) {
+    const c = c0 + ((i + 0.5) * (c1 - c0)) / steps;
+    const d = m.roofType === "jednospadowy" ? (w.primaryDir > 0 ? c - W0 : W1 - c) : Math.min(c - W0, W1 - c);
+    const h = m.kneeWall + d * t;
+    counted += h < 1.4 ? 0 : h < 2.2 ? 0.5 : 1;
+    full += h >= 2.2 ? 1 : 0;
+  }
+  return { counted: counted / steps, full: full / steps };
+}
+
+export function floorY(m: Massing, floor: number): number {
+  return floor * m.storeyHeight;
+}
+
+export function wallTop(m: Massing): number {
+  if (m.storeyMode === "parterowy") return m.storeyHeight;
+  if (m.storeyMode === "pietrowy") return 2 * m.storeyHeight;
+  return m.storeyHeight + m.kneeWall;
+}
+
+export function computeLayout(input: Massing): Layout {
+  const m = normalizeMassing(input);
+  const ws = wings(m);
+  const warnings: string[] = [];
+  const nFloors = m.storeyMode === "parterowy" ? 1 : 2;
+  const attic = m.storeyMode === "poddasze";
+
+  const bands = ws.map((_, i) => wingBands(ws, i));
+  const segsP = bands.flatMap((b) => b.segs.filter((s) => s.side === "P"));
+  const segsS = bands.flatMap((b) => b.segs.filter((s) => s.side === "S"));
+  const area = (ss: Segment[]) => ss.reduce((a, s) => a + (s.l1 - s.l0) * (s.c1 - s.c0), 0);
+
+  const floors: FloorPlan[] = [];
+  for (let f = 0; f < nFloors; f++) {
+    const isAttic = attic && f === 1;
+    let specs = program(m, f);
+    const stairsArea = specs.some((s) => s.fixedWidth) ? STAIRS_WIDTH * ((segsS[0] ?? segsP[0]).c1 - (segsS[0] ?? segsP[0]).c0) : 0;
+    specs = balance(specs, area(segsP), Math.max(0, area(segsS) - (segsS.length ? stairsArea : 0)));
+    if (!segsS.length) specs.forEach((s) => (s.side = "P"));
+    if (!segsS.length && specs.some((s) => s.fixedWidth)) {
+      // schody muszą stać pierwsze w pasie pokoi, gdy skrzydło jest wąskie
+      specs.sort((a, b) => Number(!!b.fixedWidth) - Number(!!a.fixedWidth));
+    }
+    const placed = [
+      ...fillSide(segsP, specs.filter((s) => s.side === "P")),
+      ...fillSide(segsS, specs.filter((s) => s.side === "S")),
+    ];
+    const rooms: Room[] = placed.map(({ spec, seg, l0, l1 }, i) =>
+      makeRoom(m, ws, f, isAttic, `${f}-${i}`, spec.name, spec.kind, spec.habitable, seg.wing, rectOf(seg.axis, l0, l1, seg.c0, seg.c1)));
+    bands.forEach((b, wi) => {
+      if (!b.corridor) return;
+      const r = rectOf(ws[wi].axis, b.l0, b.l1, b.corridor[0], b.corridor[1]);
+      rooms.push(makeRoom(m, ws, f, isAttic, `${f}-k${wi}`, f === 0 ? "Hol / korytarz" : "Korytarz", "komunikacja", false, wi, r));
+    });
+    bands.forEach((b, wi) => b.halls.forEach((h, hi) => {
+      rooms.push(makeRoom(m, ws, f, isAttic, `${f}-h${wi}-${hi}`, "Hol", "komunikacja", false, wi, rectOf(ws[wi].axis, h.l0, h.l1, h.c0, h.c1)));
+    }));
+    floors.push({
+      index: f,
+      name: f === 0 ? "Parter" : isAttic ? "Poddasze" : "Piętro",
+      y: floorY(m, f),
+      attic: isAttic,
+      rooms,
+    });
+    checkFloor(m, ws, floors[f], specs, warnings);
+  }
+
+  if (m.storeyHeight - SLAB < 2.5) {
+    warnings.push(`Wysokość pomieszczeń w świetle ${(m.storeyHeight - SLAB).toFixed(2)} m – WT wymagają min. 2,50 m w pokojach. Zwiększ wysokość kondygnacji.`);
+  }
+  if (attic && m.roofPitch < 30) warnings.push("Dach poniżej 30° mocno ogranicza poddasze użytkowe; zwykle stosuje się 35–45°.");
+  for (const w of ws) {
+    const d = w.axis === "x" ? w.z1 - w.z0 : w.x1 - w.x0;
+    if (d > 13) warnings.push(`Skrzydło o głębokości ${round(d, 1)} m: środek budynku będzie słabo doświetlony (zalecane ≤ 12 m).`);
+  }
+
+  const metrics = computeMetrics(m, ws, floors);
+  return { massing: m, wings: ws, floors, metrics, warnings };
+}
+
+function makeRoom(m: Massing, ws: Wing[], floor: number, isAttic: boolean, id: string, name: string, kind: RoomKind,
+  habitable: boolean, wi: number, r: { x0: number; z0: number; x1: number; z1: number }): Room {
+  const w = ws[wi];
+  const inner = interior(ws, w);
+  const ded = (onWall: boolean) => (onWall ? 0 : PARTITION / 2);
+  const netW = r.x1 - r.x0 - ded(Math.abs(r.x0 - inner.x0) < EPS) - ded(Math.abs(r.x1 - inner.x1) < EPS);
+  const netD = r.z1 - r.z0 - ded(Math.abs(r.z0 - inner.z0) < EPS) - ded(Math.abs(r.z1 - inner.z1) < EPS);
+  const area = Math.max(0, netW) * Math.max(0, netD);
+  let counted = area;
+  if (isAttic) {
+    const [c0, c1] = w.axis === "x" ? [r.z0, r.z1] : [r.x0, r.x1];
+    counted = area * atticShares(m, w, c0, c1).counted;
+  }
+  const spans: Partial<Record<Side, [number, number]>> = {};
+  for (const s of ["N", "S", "W", "E"] as Side[]) {
+    const span = exteriorSpan(ws, r, s);
+    if (span) spans[s] = span;
+  }
+  const exterior = Object.keys(spans) as Side[];
+  const room: Room = { id, name, kind, floor, ...r, area: round(area, 1), counted: round(counted, 1), habitable, exterior, windows: [] };
+  room.windows = isAttic ? [] : planWindows(room, w, spans);
+  return room;
+}
+
+/** Najdłuższy odcinek boku pomieszczenia, za którym jest już tylko ściana zewnętrzna (współrzędne wzdłuż boku). */
+function exteriorSpan(ws: Wing[], r: { x0: number; z0: number; x1: number; z1: number }, s: Side): [number, number] | null {
+  const [ax, az, bx, bz] = sideSegment(r, s);
+  const [dx, dz] = OUT[s];
+  const horiz = s === "N" || s === "S";
+  const [a, b] = horiz ? [ax, bx] : [az, bz];
+  const n = Math.max(4, Math.ceil((b - a) / 0.1));
+  let best: [number, number] | null = null;
+  let start: number | null = null;
+  for (let i = 0; i <= n; i++) {
+    const t = a + ((b - a) * i) / n;
+    const free = i < n && !insideFootprint(ws, (horiz ? t + (b - a) / n / 2 : ax) + dx * (WALL + 0.05), (horiz ? az : t + (b - a) / n / 2) + dz * (WALL + 0.05));
+    if (free && start === null) start = t;
+    if (!free && start !== null) {
+      if (!best || t - start > best[1] - best[0]) best = [start, t];
+      start = null;
+    }
+  }
+  return best && best[1] - best[0] >= 1 ? best : null;
+}
+
+/** Okna: w pokojach min. 1/8 powierzchni podłogi (WT), w łazience/technicznym małe okno, w korytarzu brak. */
+function planWindows(r: Room, w: Wing, spans: Partial<Record<Side, [number, number]>>): WindowSpec[] {
+  if (!r.exterior.length || r.kind === "komunikacja") return [];
+  const len = (s: Side) => spans[s]![1] - spans[s]![0];
+  const center = (s: Side) => (spans[s]![0] + spans[s]![1]) / 2;
+  const primarySide: Side = w.axis === "x" ? (w.primaryDir > 0 ? "S" : "N") : w.primaryDir > 0 ? "E" : "W";
+  const sides = [...r.exterior].sort((a, b) => Number(b === primarySide) - Number(a === primarySide)).slice(0, 2);
+  if (r.habitable || r.name.startsWith("Kuchnia")) {
+    const need = (r.area / 8) * 1.15;
+    const big = r.name === "Salon" || r.name === "Jadalnia";
+    return sides.map((s, i) => {
+      const height = big && s === primarySide ? 2.2 : 1.5;
+      const share = sides.length === 2 ? (i === 0 ? 0.65 : 0.35) : 1;
+      const width = Math.max(0.6, Math.min(len(s) - 0.8, (need * share) / height));
+      return { side: s, center: center(s), width: round(width, 2), height, sill: height > 2 ? 0 : 0.85 };
+    }).filter((x) => x.width > 0.5);
+  }
+  return [{ side: sides[0], center: center(sides[0]), width: Math.min(0.9, len(sides[0]) - 0.6), height: 0.6, sill: 1.5 }].filter((x) => x.width > 0.4);
+}
+
+function checkFloor(m: Massing, ws: Wing[], fl: FloorPlan, specs: RoomSpec[], warnings: string[]) {
+  const label = `${fl.name}: `;
+  for (const r of fl.rooms) {
+    const spec = specs.find((s) => s.name === r.name);
+    const w = r.x1 - r.x0;
+    const d = r.z1 - r.z0;
+    if (spec?.minArea && r.counted < spec.minArea) warnings.push(`${label}${r.name} ma ${r.counted} m² (zalecane min. ${spec.minArea} m²).`);
+    if (r.habitable && Math.min(w, d) < 2.4) warnings.push(`${label}${r.name} ma tylko ${round(Math.min(w, d), 2)} m szerokości (zalecane min. 2,4 m).`);
+    if (r.habitable && !fl.attic && !r.exterior.length) warnings.push(`${label}${r.name} nie ma ściany zewnętrznej, więc nie dostanie okna.`);
+    if (r.habitable && fl.attic) {
+      const wing = ws.find((wg) => r.x0 >= wg.x0 - EPS && r.x1 <= wg.x1 + EPS && r.z0 >= wg.z0 - EPS && r.z1 <= wg.z1 + EPS);
+      if (wing) {
+        const [c0, c1] = wing.axis === "x" ? [r.z0, r.z1] : [r.x0, r.x1];
+        if (atticShares(m, wing, c0, c1).full < 0.5) warnings.push(`${label}${r.name}: mniej niż połowa powierzchni ma ≥ 2,2 m wysokości (skosy). Podnieś ściankę kolankową lub kąt dachu.`);
+      }
+    }
+    if (r.area > 0 && Math.max(w, d) / Math.min(w, d) > 3 && r.kind !== "komunikacja") warnings.push(`${label}${r.name} jest bardzo wydłużony (${round(w, 1)} × ${round(d, 1)} m).`);
+  }
+}
+
+function computeMetrics(m: Massing, ws: Wing[], floors: FloorPlan[]): MassingMetrics {
+  const footprint = ws.reduce((a, w) => a + (w.x1 - w.x0) * (w.z1 - w.z0), 0);
+  let shared = 0;
+  for (let i = 0; i < ws.length; i++) for (let j = i + 1; j < ws.length; j++) shared += touchingLength(ws[i], ws[j]);
+  const perimeter = ws.reduce((a, w) => a + 2 * (w.x1 - w.x0 + w.z1 - w.z0), 0) - 2 * shared;
+  const top = wallTop(m);
+  const t = tan(m.roofPitch);
+  const across = (w: Wing) => (w.axis === "x" ? w.z1 - w.z0 : w.x1 - w.x0);
+  const rise = m.roofType === "plaski" ? 0.3 : Math.max(...ws.map((w) => across(w) * (m.roofType === "jednospadowy" ? 1 : 0.5) * t));
+
+  let gables = 0;
+  if (m.storeyMode === "poddasze" && (m.roofType === "dwuspadowy" || m.roofType === "jednospadowy")) {
+    for (const w of ws) {
+      const D = across(w);
+      const ext = exteriorSides(ws, w);
+      const ends = (w.axis === "x" ? ["W", "E"] : ["N", "S"]).filter((s) => ext.includes(s as Side)).length;
+      if (m.roofType === "dwuspadowy") gables += ends * (D * D * t) / 4;
+      else gables += ends * (D * D * t) / 2 + (w.axis === "x" ? w.x1 - w.x0 : w.z1 - w.z0) * D * t;
+    }
+  }
+  const plan = footprint + perimeter * OVERHANG + 4 * OVERHANG * OVERHANG;
+  const roofArea = m.roofType === "plaski" ? footprint : plan / Math.cos((m.roofPitch * Math.PI) / 180);
+  const all = floors.flatMap((f) => f.rooms);
+  const usable = all.reduce((a, r) => a + r.counted, 0);
+  const habitable = all.filter((r) => r.habitable).reduce((a, r) => a + r.counted, 0);
+  const volume = floors.reduce((a, f) => a + f.rooms.reduce((s, r) => s + r.counted, 0) * (f.attic ? 2.5 : m.storeyHeight - SLAB), 0);
+  // okna w ścianach + okna dachowe na poddaszu (1/8 powierzchni pokoi)
+  const wallWindows = all.reduce((a, r) => a + r.windows.reduce((s, w) => s + w.width * w.height, 0), 0);
+  const roofWindows = floors.filter((f) => f.attic).flatMap((f) => f.rooms).filter((r) => r.habitable).reduce((a, r) => a + r.area / 8, 0);
+  const wallArea = perimeter * top + gables;
+  return {
+    footprint: round(footprint, 1),
+    perimeter: round(perimeter, 1),
+    wallHeight: round(top, 2),
+    ridgeHeight: round(top + rise, 2),
+    wallArea: round(wallArea, 0),
+    roofArea: round(roofArea, 0),
+    usable: round(usable, 1),
+    habitable: round(habitable, 1),
+    volume: round(volume, 0),
+    windowArea: round(wallWindows + roofWindows, 1),
+    compactness: round((wallArea + roofArea + footprint) / Math.max(1, volume), 2),
+  };
+}
+
+/** Przepisuje geometrię bryły do danych budynku używanych w kosztorysie i bilansie energii. */
+export function applyLayout(b: Building, layout: Layout): Building {
+  const out = structuredClone(b);
+  const { metrics: x, massing: m } = layout;
+  out.footprintArea = x.footprint;
+  out.perimeter = x.perimeter;
+  out.storeys = m.storeyMode === "parterowy" ? 1 : 2;
+  out.storeyHeight = m.storeyHeight;
+  out.roofType = m.roofType;
+  out.usableArea = x.usable;
+  out.heatedArea = x.usable;
+  out.heatedVolume = x.volume;
+  out.walls.area = x.wallArea;
+  out.roof.area = x.roofArea;
+  out.floor.area = x.footprint;
+  out.windows.area = x.windowArea;
+  return out;
+}

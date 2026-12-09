@@ -1,0 +1,197 @@
+"use client";
+import dynamic from "next/dynamic";
+import { useMemo, useState } from "react";
+import { Layout, Massing, SHAPES, STOREY_MODES, ShapeId, computeLayout, normalizeMassing, shapePreset } from "@/lib/massing";
+import { fmt } from "@/lib/storage";
+import { Card, NumField, SelectField } from "./ui";
+import type { ViewMode } from "./MassingViewer";
+import { KIND_COLORS, KIND_LABELS } from "./MassingViewer";
+
+const MassingViewer = dynamic(() => import("./MassingViewer"), {
+  ssr: false,
+  loading: () => <div className="flex h-[460px] items-center justify-center rounded-xl border border-line text-sm text-muted sm:h-[540px]">Ładuję podgląd 3D…</div>,
+});
+
+export function MassingPanel({ massing, applied, onChange }: { massing: Massing; applied: boolean; onChange: (m: Massing) => void }) {
+  const layout = useMemo(() => computeLayout(massing), [massing]);
+  const m = layout.massing;
+  const [view, setView] = useState<ViewMode>("bryla");
+  const set = (patch: Partial<Massing>) => onChange(normalizeMassing({ ...m, ...patch }));
+  const viewValid = view === "bryla" || view < layout.floors.length;
+  const v: ViewMode = viewValid ? view : "bryla";
+
+  return (
+    <div className="space-y-5">
+      <Card title="Bryła budynku" aside={<span className="text-xs text-muted">Wejście od północy, ogród od południa</span>}>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" role="radiogroup" aria-label="Kształt bryły">
+          {SHAPES.map((s) => (
+            <button key={s.id} role="radio" aria-checked={m.shape === s.id} onClick={() => onChange(shapePreset(m, s.id))}
+              className={`flex items-start gap-3 rounded-lg border p-3 text-left ${m.shape === s.id ? "border-accent bg-accent-soft" : "border-line bg-white hover:border-accent/50"}`}>
+              <ShapeIcon shape={s.id} active={m.shape === s.id} />
+              <span>
+                <span className="block text-sm font-medium">{s.label}</span>
+                <span className="block text-xs text-muted">{s.description}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <NumField label="Szerokość (wsch.–zach.)" unit="m" step={0.1} value={m.width} onChange={(x) => set({ width: x })} />
+          <NumField label="Głębokość (płn.–płd.)" unit="m" step={0.1} value={m.depth} onChange={(x) => set({ depth: x })} />
+          {m.shape !== "prostokat" && (
+            <>
+              <NumField label="Głębokość skrzydła głównego" unit="m" step={0.1} value={m.barDepth} onChange={(x) => set({ barDepth: x })} hint="Zwykle 8–11 m" />
+              <NumField label={m.shape === "T" ? "Szerokość przybudówki" : "Szerokość skrzydła bocznego"} unit="m" step={0.1} value={m.wingWidth} onChange={(x) => set({ wingWidth: x })} hint="Zwykle 6–9 m" />
+            </>
+          )}
+          <SelectField label="Kondygnacje" value={m.storeyMode} onChange={(x) => set({ storeyMode: x, roofPitch: x === "poddasze" && m.roofPitch < 35 ? 40 : m.roofPitch })}
+            options={STOREY_MODES.map((s) => ({ value: s.id, label: s.label }))} />
+          <NumField label="Wysokość kondygnacji (brutto)" unit="m" step={0.05} value={m.storeyHeight} onChange={(x) => set({ storeyHeight: x })} hint="W świetle ok. 0,3 m mniej" />
+          <SelectField label="Dach" value={m.roofType} onChange={(x) => set({ roofType: x, roofPitch: x === "jednospadowy" ? 12 : x === "plaski" ? m.roofPitch : Math.max(m.roofPitch, m.storeyMode === "poddasze" ? 40 : 30) })}
+            options={[
+              { value: "dwuspadowy", label: "Dwuspadowy" },
+              { value: "czterospadowy", label: "Czterospadowy" },
+              { value: "jednospadowy", label: "Jednospadowy" },
+              ...(m.storeyMode === "poddasze" ? [] : [{ value: "plaski" as const, label: "Płaski" }]),
+            ]} />
+          {m.roofType !== "plaski" && <NumField label="Kąt dachu" unit="°" step={1} value={m.roofPitch} onChange={(x) => set({ roofPitch: x })} />}
+          {m.storeyMode === "poddasze" && <NumField label="Ścianka kolankowa" unit="m" step={0.1} value={m.kneeWall} onChange={(x) => set({ kneeWall: x })} hint="Zwykle 0,8–1,2 m" />}
+        </div>
+      </Card>
+
+      <Card title="Program funkcjonalny">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <NumField label="Sypialnie (z główną)" step={1} value={m.bedrooms} onChange={(x) => set({ bedrooms: x })} />
+          <SelectField label="Kuchnia" value={m.openKitchen ? "otwarta" : "zamknieta"} onChange={(x) => set({ openKitchen: x === "otwarta" })}
+            options={[{ value: "otwarta", label: "Otwarta na jadalnię" }, { value: "zamknieta", label: "Zamknięta (osobne pomieszczenie)" }]} />
+          <SelectField label="Gabinet" value={m.office ? "tak" : "nie"} onChange={(x) => set({ office: x === "tak" })}
+            options={[{ value: "nie", label: "Nie" }, { value: "tak", label: "Tak" }]} />
+        </div>
+        <p className="mt-3 text-xs text-muted">
+          Układ jest propozycją wg zasad: strefa dzienna na parterze i od ogrodu, sypialnie w strefie nocnej (piętro, poddasze albo osobne skrzydło),
+          pomieszczenia obsługi (wiatrołap, WC, kuchnia, techniczne) od strony wejścia, korytarz w środku skrzydła, okna w pokojach min. 1/8 powierzchni podłogi.
+        </p>
+      </Card>
+
+      <Card
+        title="Podgląd 3D"
+        aside={
+          <div className="flex gap-1 rounded-lg border border-line bg-white p-1 text-sm" role="tablist">
+            {(["bryla", ...layout.floors.map((f) => f.index)] as ViewMode[]).map((x) => (
+              <button key={String(x)} role="tab" aria-selected={v === x} onClick={() => setView(x)}
+                className={`rounded-md px-3 py-1 ${v === x ? "bg-accent text-white" : "text-muted hover:text-ink"}`}>
+                {x === "bryla" ? "Bryła" : `Rzut: ${layout.floors[x].name.toLowerCase()}`}
+              </button>
+            ))}
+          </div>
+        }
+      >
+        <MassingViewer layout={layout} view={v} />
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+          <span>Obracanie: lewy przycisk myszy · przesuwanie: prawy · przybliżanie: kółko</span>
+          {v !== "bryla" && (
+            <span className="flex flex-wrap gap-3">
+              {Object.entries(KIND_LABELS).map(([k, l]) => (
+                <span key={k} className="flex items-center gap-1.5"><span className="inline-block h-3 w-3 rounded-sm" style={{ background: KIND_COLORS[k as keyof typeof KIND_COLORS] }} />{l}</span>
+              ))}
+            </span>
+          )}
+        </div>
+      </Card>
+
+      {!applied && (
+        <div className="rounded-xl border border-warn/40 bg-white p-4 text-sm">
+          Bryła nie jest jeszcze użyta w obliczeniach. Zmień dowolny parametr albo kliknij{" "}
+          <button className="font-medium text-accent underline underline-offset-2" onClick={() => onChange(m)}>Użyj tej bryły w kosztorysie</button>.
+        </div>
+      )}
+
+      <Metrics layout={layout} />
+      {layout.warnings.length > 0 && (
+        <Card title="Uwagi do układu">
+          <ul className="list-disc space-y-1 pl-5 text-sm text-warn">{layout.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+        </Card>
+      )}
+      <Rooms layout={layout} />
+    </div>
+  );
+}
+
+function Metrics({ layout }: { layout: Layout }) {
+  const x = layout.metrics;
+  const rows: [string, string][] = [
+    ["Powierzchnia zabudowy", `${fmt(x.footprint, 1)} m²`],
+    ["Powierzchnia użytkowa", `${fmt(x.usable, 1)} m²`],
+    ["w tym pokoje", `${fmt(x.habitable, 1)} m²`],
+    ["Obwód", `${fmt(x.perimeter, 1)} m`],
+    ["Ściany zewnętrzne", `${fmt(x.wallArea)} m²`],
+    ["Dach (połacie)", `${fmt(x.roofArea)} m²`],
+    ["Okna", `${fmt(x.windowArea, 1)} m²`],
+    ["Kubatura ogrzewana", `${fmt(x.volume)} m³`],
+    ["Wysokość do kalenicy", `${fmt(x.ridgeHeight, 2)} m`],
+    ["Współczynnik kształtu A/V", `${fmt(x.compactness, 2)} 1/m`],
+  ];
+  return (
+    <Card title="Parametry bryły" aside={<span className="text-xs text-muted">Te wartości trafiają do danych budynku</span>}>
+      <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-5">
+        {rows.map(([k, v]) => (
+          <div key={k}><dt className="text-xs text-muted">{k}</dt><dd className="num font-medium">{v}</dd></div>
+        ))}
+      </dl>
+    </Card>
+  );
+}
+
+function Rooms({ layout }: { layout: Layout }) {
+  return (
+    <Card title="Zestawienie pomieszczeń">
+      <div className="grid gap-6 lg:grid-cols-2">
+        {layout.floors.map((f) => {
+          const sum = f.rooms.reduce((a, r) => a + r.counted, 0);
+          const rooms = [...f.rooms].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind));
+          return (
+            <div key={f.index}>
+              <h3 className="mb-2 text-sm font-semibold">{f.name}</h3>
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs text-muted">
+                  <tr><th className="py-1 font-normal">Pomieszczenie</th><th className="py-1 font-normal">Wymiary</th><th className="py-1 text-right font-normal">Pow. [m²]</th></tr>
+                </thead>
+                <tbody>
+                  {rooms.map((r) => (
+                    <tr key={r.id} className="border-t border-line">
+                      <td className="py-1.5"><span className="mr-2 inline-block h-2.5 w-2.5 rounded-sm align-middle" style={{ background: KIND_COLORS[r.kind] }} />{r.name}</td>
+                      <td className="num py-1.5 text-muted">{fmt(r.x1 - r.x0, 1)} × {fmt(r.z1 - r.z0, 1)}</td>
+                      <td className="num py-1.5 text-right">
+                        {fmt(r.counted, 1)}
+                        {f.attic && r.counted !== r.area && <span className="ml-1 text-xs text-muted">({fmt(r.area, 1)})</span>}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="border-t border-ink/30 font-medium"><td className="py-1.5">Razem</td><td /><td className="num py-1.5 text-right">{fmt(sum, 1)}</td></tr>
+                </tbody>
+              </table>
+              {f.attic && <p className="mt-1 text-xs text-muted">Na poddaszu powierzchnię pod skosami liczy się: poniżej 1,4 m – 0%, 1,4–2,2 m – 50%, powyżej – 100%. W nawiasie powierzchnia podłogi.</p>}
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+const kindOrder = (k: string) => ["dzienna", "nocna", "sanitarna", "techniczna", "komunikacja"].indexOf(k);
+
+function ShapeIcon({ shape, active }: { shape: ShapeId; active: boolean }) {
+  const paths: Record<ShapeId, string> = {
+    prostokat: "M4 9h32v22H4z",
+    L: "M4 6h32v14H18v16H4z",
+    T: "M4 6h32v14H26v16H14V20H4z",
+    U: "M4 6h32v30H25V20H15v16H4z",
+  };
+  return (
+    <svg viewBox="0 0 40 40" className="h-10 w-10 shrink-0" aria-hidden>
+      <path d={paths[shape]} fill={active ? "var(--color-accent)" : "#cfd6cf"} />
+    </svg>
+  );
+}

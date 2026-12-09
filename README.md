@@ -4,7 +4,8 @@ Aplikacja webowa, która na podstawie **PDF projektu domu** szacuje:
 
 1. **Koszt inwestycyjny całej budowy**: kosztorys elementowy (roboty ziemne, fundamenty, ściany, stropy, dach, stolarka, elewacja, instalacje, źródło ciepła, PV, wykończenie) z podziałem na etapy SSO / SSZ / deweloperski / pod klucz, z rezerwą i VAT.
 2. **Zapotrzebowanie na energię**: straty ciepła, uproszczona metoda miesięczna, EU / EK / EP i sprawdzenie limitu WT 2021, moc grzewcza.
-3. **Koszty eksploatacji**: porównanie 6 źródeł ciepła: koszt roczny, nakład inwestycyjny i koszt cyklu życia (LCC) w 20 lat.
+3. **Bryła 3D i układ pomieszczeń**: wybór bryły (prostokąt, L, T, U), wymiary, dach i kondygnacje; aplikacja proponuje pomieszczenia wg zasad projektowania (strefy dzienna/nocna, obsługa od wejścia, okna ≥ 1/8 podłogi, skosy na poddaszu) i przenosi geometrię do kosztorysu.
+4. **Koszty eksploatacji**: porównanie 6 źródeł ciepła: koszt roczny, nakład inwestycyjny i koszt cyklu życia (LCC) w 20 lat.
 
 Dane z PDF odczytuje Claude (Anthropic API). Użytkownik sprawdza je i poprawia, zanim zostaną użyte. Każdą cenę jednostkową i cenę energii można nadpisać.
 
@@ -35,6 +36,8 @@ Bez klucza API aplikacja działa normalnie, poza importem PDF (dane wpisuje się
 | `src/lib/reference.ts` | dane klimatyczne stref, limity WT 2021, źródła ciepła, ceny energii |
 | `src/lib/energy.ts` | U z warstw, straty ciepła, metoda miesięczna, EP, LCC |
 | `src/lib/costs.ts` | kosztorys elementowy i ceny jednostkowe |
+| `src/lib/massing.ts` | bryły (prostokąt, L, T, U), propozycja układu pomieszczeń, parametry bryły |
+| `src/components/MassingViewer.tsx` | podgląd 3D (three.js): bryła z dachem i rzuty kondygnacji |
 | `src/app/api/extract` | analiza PDF przez Claude (structured output) |
 | `src/lib/pdf-client.ts` | przygotowanie PDF w przeglądarce (duże pliki: tekst i rysunki) |
 | `tests/` | testy jednostkowe obliczeń |

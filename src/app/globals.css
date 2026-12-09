@@ -22,3 +22,9 @@ input, select { font: inherit; }
   body { background: white; }
   .print-break { break-before: page; }
 }
+
+/* Etykiety w podglądzie 3D */
+.massing-label { font-size: 11px; line-height: 1.2; text-align: center; color: var(--color-ink); background: rgba(255,255,255,0.82); padding: 2px 5px; border-radius: 4px; white-space: nowrap; }
+.massing-label span { color: var(--color-muted); }
+.massing-dim { font-size: 12px; color: var(--color-muted); background: rgba(255,255,255,0.7); padding: 1px 5px; border-radius: 4px; }
+.massing-north { font-size: 13px; font-weight: 600; color: white; background: var(--color-accent); width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 999px; }

@@ -1,3 +1,5 @@
+import type { Massing } from "./massing";
+
 /** Model budynku – wszystkie wielkości w jednostkach SI (m, m², m³, W/(m²K)). */
 
 export type ClimateZone = 1 | 2 | 3 | 4 | 5;
@@ -69,6 +71,8 @@ export interface Project {
   /** Nadpisane ceny energii i parametry analizy. */
   energyPrices?: Partial<Record<HeatSourceId, number>>;
   extraction?: ExtractionResult;
+  /** Bryła 3D z układem pomieszczeń; gdy jest, geometria budynku jest z niej liczona. */
+  massing?: Massing;
 }
 
 export interface ExtractionResult {

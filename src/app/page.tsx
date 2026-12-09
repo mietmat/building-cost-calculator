@@ -4,20 +4,23 @@ import { BuildingForm } from "@/components/BuildingForm";
 import { CostView } from "@/components/CostView";
 import { EnergyView } from "@/components/EnergyView";
 import { ImportPdf } from "@/components/ImportPdf";
+import { MassingPanel } from "@/components/MassingPanel";
 import { Stat } from "@/components/ui";
 import { applyExtraction } from "@/lib/apply-extraction";
 import { computeCosts } from "@/lib/costs";
 import { computeEnergy } from "@/lib/energy";
 import type { Extraction } from "@/lib/extraction-schema";
+import { applyLayout, computeLayout, defaultMassing } from "@/lib/massing";
 import { Building, Project, exampleBuilding } from "@/lib/model";
 import { fmt, loadProjects, newProject, pln, saveProjects } from "@/lib/storage";
 
-type Tab = "import" | "dane" | "koszty" | "energia";
+type Tab = "import" | "bryla" | "dane" | "koszty" | "energia";
 const TABS: { id: Tab; label: string }[] = [
   { id: "import", label: "1. Projekt PDF" },
-  { id: "dane", label: "2. Dane budynku" },
-  { id: "koszty", label: "3. Koszt budowy" },
-  { id: "energia", label: "4. Energia i eksploatacja" },
+  { id: "bryla", label: "2. Bryła 3D i pomieszczenia" },
+  { id: "dane", label: "3. Dane budynku" },
+  { id: "koszty", label: "4. Koszt budowy" },
+  { id: "energia", label: "5. Energia i eksploatacja" },
 ];
 
 export default function Home() {
@@ -116,7 +119,15 @@ export default function Home() {
         <button className="ml-auto whitespace-nowrap rounded-lg px-4 py-2 text-sm text-muted hover:text-ink" onClick={() => window.print()}>Drukuj raport</button>
       </nav>
 
-      {tab === "import" && <ImportPdf onExtracted={onExtracted} onSkip={() => { touch(() => {}); setTab("dane"); }} />}
+      {tab === "import" && <ImportPdf onExtracted={onExtracted} onSkip={() => { touch(() => {}); setTab("bryla"); }} />}
+
+      {tab === "bryla" && (
+        <MassingPanel
+          massing={current.massing ?? defaultMassing(b)}
+          applied={!!current.massing}
+          onChange={(m) => touch((p) => { p.massing = m; p.building = applyLayout(p.building, computeLayout(m)); })}
+        />
+      )}
 
       {tab === "dane" && (
         <div className="space-y-5">
@@ -126,6 +137,11 @@ export default function Home() {
               {filled && <p className="mt-1 text-muted">Odczytano: {filled.join(", ") || "nic"}. Pozostałe pola wyliczono albo zostały wartości domyślne – sprawdź je.</p>}
               {current.extraction.notes.length > 0 && <ul className="mt-2 list-disc pl-5 text-muted">{current.extraction.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
             </div>
+          )}
+          {current.massing && (
+            <p className="rounded-xl border border-line bg-white p-4 text-sm text-muted">
+              Geometria (powierzchnie, obwód, kubatura, okna) pochodzi z zakładki „Bryła 3D”. Możesz ją tu poprawić, ale kolejna zmiana bryły ją nadpisze.
+            </p>
           )}
           <BuildingForm b={b} update={updateBuilding} />
           <div className="flex justify-end"><button className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white" onClick={() => setTab("koszty")}>Dalej: koszt budowy →</button></div>
