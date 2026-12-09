@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { Placement, Site, buildingRotation, footprintOnSite, heightAt, rotY } from "@/lib/site";
+import type { NeighborBuilding } from "@/lib/neighbors";
 import { Layout, OVERHANG, PARTITION, RoomKind, Side, WALL, Wing, exteriorSides, garageRect, gardenSide, wallTop } from "@/lib/massing";
 import { Item, ItemKind, planInterior } from "@/lib/interior";
 
@@ -124,7 +125,7 @@ export default function MassingViewer({ layout, view }: { layout: Layout; view: 
     const W = layout.metrics.totalWidth;
     const D = layout.massing.depth;
     const H = layout.metrics.ridgeHeight;
-    const key = `${layout.massing.shape}|${Math.round(W)}|${Math.round(D)}|${layout.massing.gardenFacing ?? "S"}|${layout.massing.site?.info.id ?? ""}|${view === "bryla" ? "b" : "p"}`;
+    const key = `${layout.massing.shape}|${Math.round(W)}|${Math.round(D)}|${layout.massing.gardenFacing ?? "S"}|${layout.massing.site?.info.id ?? ""}${layout.massing.site?.context ? "+c" : ""}|${view === "bryla" ? "b" : "p"}`;
     if (key !== c.fitKey) {
       c.fitKey = key;
       // z zapasem na różę wiatrów; na działce trochę dalej, żeby było widać jej granice
@@ -568,6 +569,61 @@ function siteGroup(site: Site, pl: Placement, hb: number): THREE.Group {
     post.position.set(x, heightAt(t, x, z) + 0.4, z);
     post.castShadow = true;
     g.add(post);
+  }
+  // budynki sąsiadów (z ewidencji i modelu pokrycia terenu) – w zasięgu modelu terenu
+  const nb = site.context?.buildings ?? [];
+  const wallMat = new THREE.MeshLambertMaterial({ color: "#e8e3da" });
+  const shedMat = new THREE.MeshLambertMaterial({ color: "#cfcac1" });
+  const onSiteMat = new THREE.MeshLambertMaterial({ color: "#f3d9c4" });
+  const roofMat = new THREE.MeshLambertMaterial({ color: "#8a5a4b", side: THREE.DoubleSide });
+  const flatMat = new THREE.MeshLambertMaterial({ color: "#7d8288" });
+  for (const b of nb) {
+    if (b.box.x < x0 || b.box.x > x1 || b.box.z < z0 || b.box.z > z1) continue;
+    g.add(neighborMesh(b, t, b.onSite ? onSiteMat : b.house ? wallMat : shedMat, b.pitched ? roofMat : flatMat));
+  }
+  return g;
+}
+
+function neighborMesh(b: NeighborBuilding, t: Site["terrain"], wall: THREE.Material, roofMat: THREE.Material): THREE.Group {
+  const g = new THREE.Group();
+  const base = t ? Math.min(...b.polygon.map(([x, z]) => heightAt(t, x, z))) : 0;
+  const eave = b.eave ?? (b.house ? 3 : 2.6);
+  const ridge = b.ridge ?? eave;
+  const shape = new THREE.Shape(b.polygon.map(([x, z]) => new THREE.Vector2(x, -z)));
+  const wallH = eave + 0.3;
+  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: wallH, bevelEnabled: false }), wall);
+  body.geometry.rotateX(-Math.PI / 2);
+  body.position.y = base - 0.3;
+  body.castShadow = body.receiveShadow = true;
+  g.add(body);
+  const top = base + eave;
+  if (b.pitched && ridge - eave > 0.6) {
+    // dach dwuspadowy nad prostokątem opisanym, kalenica wzdłuż dłuższego boku
+    const { x, z, w, d, rot } = b.box;
+    const along = w >= d;
+    const [hl, hs] = [(along ? w : d) / 2 + 0.3, (along ? d : w) / 2 + 0.4];
+    const P = (u: number, v: number, y: number) => {
+      const [a, c] = along ? [u, v] : [v, u];
+      const [px, pz] = rotY(a, c, rot);
+      return new THREE.Vector3(x + px, y, z + pz);
+    };
+    const r1 = P(-hl, 0, base + ridge), r2 = P(hl, 0, base + ridge);
+    const a1 = P(-hl, -hs, top - 0.15), a2 = P(hl, -hs, top - 0.15), b1 = P(-hl, hs, top - 0.15), b2 = P(hl, hs, top - 0.15);
+    const tri = [a1, a2, r2, a1, r2, r1, b2, b1, r1, b2, r1, r2, a1, r1, b1, a2, b2, r2];
+    const geo = new THREE.BufferGeometry().setFromPoints(tri);
+    geo.computeVertexNormals();
+    const roof = new THREE.Mesh(geo, roofMat);
+    roof.castShadow = true;
+    g.add(roof);
+    // ściany szczytowe – zamknięcie pod dachem
+    const gable = new THREE.BufferGeometry().setFromPoints([a1, b1, r1, a2, r2, b2]);
+    gable.computeVertexNormals();
+    g.add(new THREE.Mesh(gable, new THREE.MeshLambertMaterial({ color: (wall as THREE.MeshLambertMaterial).color, side: THREE.DoubleSide })));
+  } else {
+    const cap = new THREE.Mesh(new THREE.ShapeGeometry(shape), roofMat);
+    cap.geometry.rotateX(-Math.PI / 2);
+    cap.position.y = top + 0.01;
+    g.add(cap);
   }
   return g;
 }

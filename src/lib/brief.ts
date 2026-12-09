@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { RoomKind, Side } from "./massing";
 import { Site, bestPlacement, extentsAt, parcelAlignment, parcelLabel, siteSlope } from "./site";
+import { rulesFromContext } from "./neighbors";
 import { Massing, ProgramRoom, computeLayout, normalizeMassing } from "./massing";
 import { round } from "./model";
 
@@ -288,6 +289,7 @@ export function proposeMassing(b: Brief, site?: Site): Proposal {
     Object.assign(b.plot, plotFromSite(site, b.plot.entranceSide));
     const sl = siteSlope(site);
     reasons.push(`Działka ${parcelLabel(site.info)}: ${site.area} m², ok. ${b.plot.width} × ${b.plot.depth} m${sl.percent >= 1 ? `, spadek ${sl.percent}% (różnica ${sl.drop} m)` : ", teren płaski"}.`);
+    if (site.context) reasons.push(...rulesFromContext(site.context).notes);
     if (Math.abs(align) > 0.05) reasons.push(`Bryła obrócona o ${Math.round((align * 180) / Math.PI)}°, równolegle do granic działki.`);
   }
   const program = programFromBrief(b);

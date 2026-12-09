@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { SitePicker } from "./SitePicker";
+import { applyContext } from "@/lib/neighbors";
 import { Site, siteSummary } from "@/lib/site";
 import { Brief, BriefRoom, FURNITURE, FurnitureId, ROOM_TYPES, ROOM_TYPE_IDS, RoomType, defaultRooms, roomRequirement } from "@/lib/brief";
 import { fmt } from "@/lib/storage";
@@ -141,7 +142,7 @@ function BriefEditor({ brief, onBrief, site, onSite }: { brief: Brief; onBrief: 
         </Section>
 
         <Section title="Działka">
-          <SitePicker site={site} onSite={onSite} />
+          <SitePicker site={site} onSite={onSite} entrance={p.entranceSide} onApplyRules={(ctx) => onBrief(applyContext(brief, ctx, true))} />
           <NumField label="Szerokość (front)" unit="m" value={p.width} onChange={(v) => upd((b) => { b.plot.width = v; })} hint="0 = nieznana" />
           <NumField label="Głębokość" unit="m" value={p.depth} onChange={(v) => upd((b) => { b.plot.depth = v; })} />
           <SelectField label="Wjazd od" value={p.entranceSide} onChange={(v) => upd((b) => { b.plot.entranceSide = v; })} options={SIDES} />

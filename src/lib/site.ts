@@ -4,6 +4,7 @@
 
 import type { Layout, Massing, Side } from "./massing";
 import { garageRect } from "./massing";
+import type { SiteContext } from "./neighbors";
 
 export interface ParcelInfo {
   id: string;
@@ -37,6 +38,8 @@ export interface Site {
   terrain: Terrain | null;
   /** Granica w WGS84 [lat, lng] – do mapy. */
   wgs?: [number, number][];
+  /** Plan miejscowy i analiza sąsiedztwa (pobierane po wybraniu działki). */
+  context?: SiteContext;
 }
 
 /** Położenie budynku na działce: przesunięcie środka bryły i dodatkowy obrót (stopnie). */
@@ -46,6 +49,7 @@ export const SITE_SETBACK = 4; // m – ściana z oknami od granicy działki (WT
 export const SITE_SETBACK_BLIND = 3; // m – ściana bez okien
 
 export function parcelLabel(i: ParcelInfo): string {
+  if (i.id.startsWith("szkic")) return `działka narysowana na mapie${i.commune ? `, gm. ${i.commune}` : ""}`;
   return `dz. ${i.parcel}, obręb ${i.region}, gm. ${i.commune}${i.county ? `, ${i.county}` : ""}`;
 }
 
@@ -296,7 +300,22 @@ export function siteSummary(site: Site): string {
   const s = siteSlope(site);
   const names: Record<Side, string> = { N: "północ", S: "południe", E: "wschód", W: "zachód" };
   return `${parcelLabel(site.info)}; powierzchnia ${site.area} m²; ok. ${Math.round(ext.ew)} × ${Math.round(ext.ns)} m (wsch.–zach. × płn.–płd.)` +
-    (site.terrain ? `; ${site.terrain.h0.toFixed(0)} m n.p.m.; ` + (s.percent >= 1 ? `spadek ok. ${s.percent}% w stronę: ${names[s.downhill ?? "S"]} (różnica ${s.drop} m)` : "teren płaski") : "");
+    (site.terrain ? `; ${site.terrain.h0.toFixed(0)} m n.p.m.; ` + (s.percent >= 1 ? `spadek ok. ${s.percent}% w stronę: ${names[s.downhill ?? "S"]} (różnica ${s.drop} m)` : "teren płaski") : "") +
+    (site.context?.notes.length ? `. ${site.context.notes.join(" ")}` : "");
+}
+
+/** WGS84 (stopnie) → PL-1992 / EPSG:2180 [E, N] – odwzorowanie Gaussa-Krügera na GRS80. */
+export function wgsTo2180(lat: number, lon: number): [number, number] {
+  const a = 6378137, f = 1 / 298.257222101, k0 = 0.9993;
+  const e2 = f * (2 - f), e4 = e2 * e2, e6 = e4 * e2, ep2 = e2 / (1 - e2);
+  const phi = (lat * Math.PI) / 180, dl = ((lon - 19) * Math.PI) / 180;
+  const s = Math.sin(phi), c = Math.cos(phi), t = Math.tan(phi);
+  const N = a / Math.sqrt(1 - e2 * s * s), T = t * t, C = ep2 * c * c, A = dl * c;
+  const M = a * ((1 - e2 / 4 - (3 * e4) / 64 - (5 * e6) / 256) * phi - ((3 * e2) / 8 + (3 * e4) / 32 + (45 * e6) / 1024) * Math.sin(2 * phi)
+    + ((15 * e4) / 256 + (45 * e6) / 1024) * Math.sin(4 * phi) - ((35 * e6) / 3072) * Math.sin(6 * phi));
+  const x = k0 * N * (A + ((1 - T + C) * A ** 3) / 6 + ((5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5) / 120);
+  const y = k0 * (M + N * t * (A * A / 2 + ((5 - T + 9 * C + 4 * C * C) * A ** 4) / 24 + ((61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6) / 720));
+  return [500000 + x, y - 5300000];
 }
 
 /** Ile procent działki zajmuje budynek. */

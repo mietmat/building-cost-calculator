@@ -76,3 +76,10 @@ describe("działka z ewidencji", () => {
     expect(boundaryClearance(sq, s.polygon)).toBeLessThan(0);
   });
 });
+
+import { wgsTo2180 } from "@/lib/site";
+it("WGS84 → PL-1992 zgodne z ULDK (cm)", () => {
+  const [e, n] = wgsTo2180(50.1162220498547, 19.7620883946495);
+  expect(Math.abs(e - 554468.232750532)).toBeLessThan(0.05);
+  expect(Math.abs(n - 250164.770337305)).toBeLessThan(0.05);
+});

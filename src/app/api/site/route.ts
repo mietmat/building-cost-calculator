@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ParcelInfo, Site, Terrain, centroid, parcelLabel, parseUldk, parseWktRing, polygonArea, toLocal } from "@/lib/site";
+import { ParcelInfo, Site, Terrain, centroid, parcelLabel, parseUldk, parseWktRing, polygonArea, toLocal, wgsTo2180 } from "@/lib/site";
 
 // Działka z Usługi Lokalizacji Działek Katastralnych (ULDK) i wysokości z NMT – publiczne usługi GUGiK.
 export const runtime = "nodejs";
@@ -21,7 +21,7 @@ function toInfo(r: Record<string, string>): ParcelInfo {
 
 async function terrainFor(ring: [number, number][], center: [number, number]): Promise<Terrain | null> {
   const local = toLocal(ring, center);
-  const margin = 25;
+  const margin = 40; // z zapasem na budynki sąsiadów
   let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const [x, z] of local) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   x0 -= margin; x1 += margin; z0 -= margin; z1 += margin;
@@ -51,6 +51,30 @@ async function terrainFor(ring: [number, number][], center: [number, number]): P
 
 function round6(x: number) {
   return Math.round(x * 1e6) / 1e6;
+}
+
+/** Działka narysowana na mapie (jeszcze bez numeru – np. przed podziałem): granica w WGS84 [lat, lng]. */
+export async function POST(req: NextRequest) {
+  const body = (await req.json().catch(() => null)) as { wgs?: unknown } | null;
+  const wgs = Array.isArray(body?.wgs) ? (body!.wgs as unknown[]) : [];
+  const pts = wgs.filter((p): p is [number, number] => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "number" && isFinite(v)));
+  if (pts.length < 3 || pts.length > 100 || pts.length !== wgs.length) return NextResponse.json({ error: "Narysuj co najmniej 3 narożniki działki." }, { status: 400 });
+  if (pts.some(([lat, lng]) => lat < 48.9 || lat > 55 || lng < 14 || lng > 24.2)) return NextResponse.json({ error: "Działka musi leżeć w Polsce." }, { status: 400 });
+  const ring = pts.map(([lat, lng]) => wgsTo2180(lat, lng));
+  const area = polygonArea(ring);
+  if (area < 100 || area > 200000) return NextResponse.json({ error: "Działka powinna mieć od 100 m² do 20 ha." }, { status: 400 });
+  const c = centroid(ring);
+  const center: [number, number] = [Math.round(c[0] * 100) / 100, Math.round(c[1] * 100) / 100];
+  // gmina z ewidencji w środku narysowanej działki (jeśli jest)
+  let commune = "";
+  try {
+    const t = await uldk({ request: "GetParcelByXY", xy: `${center[0]},${center[1]},2180`, result: "commune" });
+    commune = parseUldk(t, ["commune"])[0]?.commune ?? "";
+  } catch { /* bez gminy */ }
+  const info: ParcelInfo = { id: `szkic-${center[0].toFixed(0)}-${center[1].toFixed(0)}-${Math.round(area)}`, parcel: "szkic", region: "", commune, county: "", voivodeship: "" };
+  const terrain = await terrainFor(ring, center).catch(() => null);
+  const site: Site = { info, center, polygon: toLocal(ring, center), area: Math.round(area), terrain, wgs: pts.map(([lat, lng]) => [round6(lat), round6(lng)]) };
+  return NextResponse.json({ site, label: parcelLabel(info) });
 }
 
 export async function GET(req: NextRequest) {

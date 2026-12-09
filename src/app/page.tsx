@@ -12,6 +12,7 @@ import { computeCosts } from "@/lib/costs";
 import { computeEnergy } from "@/lib/energy";
 import type { Extraction } from "@/lib/extraction-schema";
 import { emptyBrief, plotFromSite, proposeMassing } from "@/lib/brief";
+import { applyContext } from "@/lib/neighbors";
 import { applyLayout, computeLayout, defaultMassing } from "@/lib/massing";
 import { Building, Project, exampleBuilding } from "@/lib/model";
 import { fmt, loadProjects, newProject, pln, saveProjects } from "@/lib/storage";
@@ -130,9 +131,14 @@ export default function Home() {
           chat={current.chat ?? []}
           site={current.site}
           onSite={(s) => touch((p) => {
+            const hadContext = !!p.site?.context && p.site.info.id === s?.info.id;
             p.site = s;
             p.brief = p.brief ?? emptyBrief();
             if (s) Object.assign(p.brief.plot, plotFromSite(s, p.brief.plot.entranceSide));
+            // wytyczne z planu / sąsiedztwa jako wartości domyślne (gdy brief ich jeszcze nie ma)
+            if (s?.context && !hadContext) p.brief = applyContext(p.brief, s.context);
+            // ta sama działka w bryle – dociągnij sąsiadów do widoku 3D
+            if (s && p.massing?.site?.info.id === s.info.id) p.massing.site = s;
           })}
           onBrief={(x) => touch((p) => { p.brief = x; })}
           onChat={(c) => touch((p) => { p.chat = c; })}
